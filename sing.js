@@ -26,7 +26,8 @@ export class Sing {
     this.hear = 'me';
     this.speed = 1;
     this.organ = clamp(+keep.get('organ', .4), 0, 1);
-    player.sound = SOUNDS[keep.get('sound', 'organ')] ? keep.get('sound', 'organ') : 'organ';
+    player.sound = keep.get('sound', 'organ');
+    if (!SOUNDS[player.sound]) player.sound = player.sound === 'choir' ? 'aah' : 'organ';   // 'choir' is the old name
     player.skipIntro = keep.get('intro', 'play') === 'skip';
     $('sound').append(...Object.entries(SOUNDS).map(([k, name]) => {
       const b = Object.assign(document.createElement('button'), { type: 'button', textContent: name });

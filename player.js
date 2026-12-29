@@ -1,5 +1,5 @@
 import { PARTS, Clock, clamp, effectiveGains, encodeWav, entryBeat, legsOf, partEvents, scoreEnd } from './logic.js';
-import { makeChannel, makeKit, releaseOf, startNote } from './sound.js';
+import { LONGEST_RELEASE, loadNotes, makeChannel, makeKit, startNote } from './sound.js';
 
 const LOOKAHEAD = 0.15, TICK_MS = 30, BREATH = 0.045, MASTER = 0.2;
 
@@ -74,6 +74,7 @@ export class Player {
     this.total = scoreEnd(score);
     this.events = PARTS.flatMap(v => partEvents(score, v).map(e => ({ ...e, voice: v })));
     this.#route();
+    this.#load();
     this.active = this.active.filter(a => {
       const e = this.events.find(x => x.id === a.event.id && x.voice === a.event.voice && x.midi === a.event.midi);
       if (e) { a.event = e; return true; }
@@ -95,7 +96,13 @@ export class Player {
 
   setSound(sound) {
     this.sound = sound;
-    if (this.playing) this.seek(this.position());
+    this.#load().then(() => { if (this.playing && this.sound === sound) this.seek(this.position()); });
+  }
+
+  /** Recorded notes this hymn needs, for the voices and for the organ. */
+  #load(patience) {
+    const midis = organ => this.events.filter(e => (e.voice === 'O') === organ).map(e => e.midi);
+    return Promise.all([loadNotes(this.sound, midis(false), patience), loadNotes('organ', midis(true), patience)]);
   }
 
   /** Is anything heard before the choir comes in? If not, nobody should wait for it. */
@@ -134,8 +141,14 @@ export class Player {
 
   async play() {
     if (this.playing || this.starting || !this.score) return;
+    const turn = this.turn = (this.turn || 0) + 1;
     this.starting = true;
-    try { await this.#ready(); } finally { this.starting = false; }
+    this.onState();
+    try {
+      await this.#ready();   // first, while the browser still counts this as a press
+      await this.#load();
+    } finally { if (turn === this.turn) this.starting = false; }
+    if (turn !== this.turn) return;   // stopped while loading
     if (this.loop.on && (this.at < this.loop.a || this.at >= this.loop.b)) this.at = this.loop.a;
     if (this.at >= this.total - 0.01) this.#rewind();
     this.#route();
@@ -156,6 +169,8 @@ export class Player {
   }
 
   stop() {
+    this.turn = (this.turn || 0) + 1;
+    this.starting = false;
     this.#halt();
     this.#rewind();
     this.onState();
@@ -185,6 +200,7 @@ export class Player {
 
   async audition(midi, length = 0.5) {
     await this.#ready();
+    await loadNotes(this.sound, [midi], 1.5);
     this.preview?.kill();
     const t = this.ctx.currentTime + 0.01;
     this.preview = startNote(this.kit, this.solo, this.sound, midi, t);
@@ -248,7 +264,7 @@ export class Player {
       if (next >= this.legs.length) {
         for (const a of this.active) this.#release(a, t);
         this.active = [];
-        if (now >= t + releaseOf(this.sound)) { this.#halt(); this.#rewind(); this.onState(); }
+        if (now >= t + LONGEST_RELEASE) { this.#halt(); this.#rewind(); this.onState(); }
         return;
       }
       for (const a of this.active) this.#release(a, t - 0.03);
@@ -274,9 +290,9 @@ export async function renderWav(score, { tempo, gains, countIn, sound = 'organ',
   master.gain.value = MASTER;
   master.connect(ctx.destination);
   const t0 = countIn ? countInClicks(ctx, master, score, tempo, 0.1, []) : 0.1;
-  const jobs = [];
-  for (const v of PARTS) {
-    if (!gains[v]) continue;
+  const jobs = [], used = PARTS.filter(v => gains[v]);
+  await Promise.all(used.map(v => loadNotes(v === 'O' ? 'organ' : sound, partEvents(score, v).map(e => e.midi), 30)));
+  for (const v of used) {
     const channel = makeChannel(kit, v, master);
     channel.gain.gain.value = gains[v];
     const events = partEvents(score, v);

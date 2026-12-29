@@ -1,5 +1,47 @@
 // The sounds: how one note is made. Used live and when a track is written to a file.
-export const SOUNDS = { organ: 'Organ', choir: 'Choir', soft: 'Soft synth' };
+import { LOWEST, NOTES } from './notes.js';
+
+export const SOUNDS = { organ: 'Organ', aah: 'Choir ah', ooh: 'Choir ooh', soft: 'Synth' };
+// Played when a recorded note is not there, so the music never goes silent.
+const BACKUP = { organ: 'organ', aah: 'choir', ooh: 'choir', soft: 'soft' };
+const RECORDED = { organ: { attack: .012, release: .16 }, aah: { attack: .03, release: .2 }, ooh: { attack: .03, release: .2 } };
+const ready = new Map(), coming = new Map();
+
+/** Makes a recorded note endless: its loop end fades into what comes before its loop start. */
+function endless(raw, [cents, gain, begin, length, alike]) {
+  const rate = raw.sampleRate, n = raw.length, x = new Float32Array(n);
+  for (let c = 0; c < raw.numberOfChannels; c++) {
+    const d = raw.getChannelData(c);
+    for (let i = 0; i < n; i++) x[i] += d[i] / raw.numberOfChannels;
+  }
+  const from = Math.round(.95 * rate), long = Math.round(length * rate), fade = Math.round(.3 * rate);
+  for (let i = 0; i < fade; i++) {
+    const b = i / fade, a = 1 - b, k = 1 / Math.sqrt(a * a + b * b + 2 * a * b * alike);   // even loudness through the fade
+    x[from + long - fade + i] = (a * x[from + long - fade + i] + b * x[from - fade + i]) * k;
+  }
+  const buffer = new AudioBuffer({ length: from + long, numberOfChannels: 1, sampleRate: rate });
+  buffer.copyToChannel(x.subarray(0, from + long), 0);
+  return { buffer, from: from / rate, to: (from + long) / rate, begin, gain, speed: 2 ** (cents / 1200) };
+}
+
+async function fetchNote(set, midi, key) {
+  try {
+    const answer = await fetch(new URL(`sounds/${set}/${midi}.mp3`, import.meta.url));
+    if (!answer.ok) throw new Error(answer.status);
+    const raw = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await answer.arrayBuffer());
+    ready.set(key, endless(raw, NOTES[set][midi - LOWEST]));
+  } catch { coming.delete(key); }   // tried again next time
+}
+
+/** Gets recorded notes. Resolves when all are here, or after `patience` seconds. */
+export function loadNotes(sound, midis, patience = 8) {
+  const jobs = [...new Set(midis)].filter(m => NOTES[sound]?.[m - LOWEST]).map(m => {
+    const key = `${sound}/${m}`;
+    if (!coming.has(key)) coming.set(key, fetchNote(sound, m, key));
+    return coming.get(key);
+  });
+  return Promise.race([Promise.all(jobs), new Promise(r => setTimeout(r, patience * 1000))]);
+}
 
 const ROMAN = [0, 1, .5, .34, .25, .2, .17, .14, .12, .11, .1, .09, .083, .077, .07, .066, .062, .058, .055, .052, .05, .047, .045, .043, .041];
 const TONES = {
@@ -47,10 +89,38 @@ export function makeChannel(kit, part, out) {
   return { gain, inputs: { choir: ah, organ: gain, soft: gain, flutes: gain }, part };
 }
 
-export const releaseOf = (sound, part) => TONES[part === 'O' ? 'flutes' : sound].release;
+export const LONGEST_RELEASE = .2;
 
+function startRecorded({ ctx }, channel, set, note, t) {
+  const src = ctx.createBufferSource(), env = ctx.createGain(), gate = ctx.createGain(), { attack, release } = RECORDED[set];
+  Object.assign(src, { buffer: note.buffer, loop: true, loopStart: note.from, loopEnd: note.to });
+  src.playbackRate.value = note.speed;
+  env.gain.value = 0;
+  env.gain.setValueAtTime(0, t);
+  env.gain.linearRampToValueAtTime(note.gain, t + attack);
+  src.connect(env).connect(gate).connect(channel.gain);
+  src.start(t, note.begin);
+  src.onended = () => gate.disconnect();
+  return {
+    off(at) {
+      const o = Math.max(at, t + attack + .005, ctx.currentTime + .003);
+      env.gain.setValueAtTime(note.gain, o);
+      env.gain.linearRampToValueAtTime(0, o + release);
+      src.stop(o + release + .02);
+      this.done = o + release + .02;
+    },
+    kill() {
+      gate.gain.setTargetAtTime(0, ctx.currentTime, .015);
+      src.stop(ctx.currentTime + .12);
+    },
+  };
+}
+
+/** The organ part is always an organ; the voices use `sound`. */
 export function startNote(kit, channel, sound, midi, t) {
-  const { ctx } = kit, name = channel.part === 'O' ? 'flutes' : sound, tone = TONES[name];
+  const set = channel.part === 'O' ? 'organ' : sound, note = ready.get(`${set}/${midi}`);
+  if (note) return startRecorded(kit, channel, set, note, t);
+  const { ctx } = kit, name = channel.part === 'O' ? 'flutes' : BACKUP[sound], tone = TONES[name];
   const env = ctx.createGain(), gate = ctx.createGain();
   env.gain.value = 0;
   env.gain.setValueAtTime(0, t);

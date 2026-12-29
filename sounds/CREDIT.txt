@@ -1,0 +1,4 @@
+The notes in aah, ooh and organ are choir_aahs, voice_oohs and church_organ from FluidR3 GM by Frank Wen,
+as rendered by Benjamin Gleitzman in https://github.com/gleitz/midi-js-soundfonts
+Licence: Creative Commons Attribution 3.0, https://creativecommons.org/licenses/by/3.0/us/
+Changes: files renamed to their MIDI number. Choir Reader corrects tuning and loudness and loops the notes while playing.

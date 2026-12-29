@@ -541,7 +541,7 @@ function showWarnings() {
 // ---------- Player controls ----------
 
 function syncTransport() {
-  $('play').textContent = player.playing ? 'Pause' : 'Play';
+  $('play').textContent = player.playing ? 'Pause' : player.starting ? 'Loading' : 'Play';
   $('seek').max = player.total;
   if (score) { if (!player.playing) roll.reveal(player.position()); draw(); }
 }

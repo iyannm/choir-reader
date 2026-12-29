@@ -196,6 +196,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
 .blend ul { margin: 0; padding: 0; list-style: none; display: grid; gap: .4rem; }
 .cardrow { grid-column: 1 / -1; }
 .quizstart { justify-self: start; }
+.credit { font-size: .8rem; order: 9; margin: 0; }
 #quiz { scroll-margin-bottom: 130px; }
 .quiz { grid-template-columns: 200px minmax(0, 1fr); }
 .quiz h2, .quiz p, .quiz .row { grid-column: 1 / -1; margin: 0; }
