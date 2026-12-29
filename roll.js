@@ -1,4 +1,4 @@
-import { VOICES, noteEnd, noteName, scoreEnd } from './logic.js';
+import { LINES, noteEnd, noteName, scoreEnd } from './logic.js';
 
 const GUTTER = 46, HEAD = 28;
 const BLACK = new Set([1, 3, 6, 8, 10]);
@@ -27,13 +27,13 @@ export class Roll {
     this.score = score;
     this.total = scoreEnd(score);
     let lo = 127, hi = 0;
-    for (const v of VOICES) for (const n of score.voices[v]) { lo = Math.min(lo, n.midi); hi = Math.max(hi, n.midi); }
+    for (const v of LINES) for (const n of score.voices[v]) { lo = Math.min(lo, n.midi); hi = Math.max(hi, n.midi); }
     if (lo > hi) { lo = 48; hi = 72; }
     this.lo = lo - 2;
     this.hi = hi + 2;
     this.items = [];
-    for (const v of VOICES) for (const n of score.voices[v]) {
-      const same = VOICES.filter(o => o === v || score.voices[o].some(m =>
+    for (const v of LINES) for (const n of score.voices[v]) {
+      const same = LINES.filter(o => o === v || score.voices[o].some(m =>
         m.midi === n.midi && m.start < noteEnd(n) - 0.01 && noteEnd(m) > n.start + 0.01));
       this.items.push({ n, v, same });
     }
@@ -131,7 +131,7 @@ export class Roll {
       const lit = state.pos >= it.n.start && state.pos < noteEnd(it.n) && state.gains[it.v] > 0;
       const chosen = state.sel?.id === it.n.id && state.sel.voice === it.v;
       g.globalAlpha = state.gains[it.v] > 0 || chosen ? 1 : 0.25;
-      g.fillStyle = c[it.v];
+      g.fillStyle = c[it.v[0]];
       g.fillRect(x, y, nw, nh);
       if (it.n.tie) { g.fillStyle = c.ink; g.fillRect(x - 5, y + nh / 2 - 1.5, 9, 3); }
       g.globalAlpha = 1;

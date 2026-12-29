@@ -161,6 +161,9 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
 .ising .vS b { color: var(--s); } .ising .vA b { color: var(--a); } .ising .vT b { color: var(--t); } .ising .vB b { color: var(--b); }
 .ising button[aria-pressed=true] { background: var(--me); border-color: var(--me); color: var(--on-voice); font-weight: 700; }
 .ising button[aria-pressed=true] b { color: inherit; }
+.halves { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; }
+.halves p { margin: 0; font-size: .9rem; }
+.halves button[aria-pressed=true] { background: var(--me); color: var(--on-voice); }
 
 .paper { background: #fdf8ec; border-radius: 8px; border: 1px solid var(--edge); border-top: 5px solid var(--me); overflow: hidden; }
 .strip { overflow: auto; position: relative; }
@@ -223,6 +226,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
   #sing > .tools { order: 3; } #sing > .quizstart { order: 2; justify-self: stretch; }
   .ising button { flex-direction: column; gap: 0; }
   .ising span { font-size: .8rem; }
+  .halves .seg { flex: 1 1 100%; } .halves .seg button { flex: 1; padding-inline: .3rem; }
   .paper { margin-inline: -.5rem; border-radius: 0; border-inline: 0; }
   .tool { flex: 1 1 100%; } .tool.organ input { width: 100%; } .tool .seg button { flex: 1; padding-inline: .3rem; }
   .cardrow button { padding-inline: .4rem; }

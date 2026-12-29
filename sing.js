@@ -1,5 +1,5 @@
 // The singer's view: follow your own line on the page, with help for reading and blending.
-import { VOICES, VOICE_NAMES, noteEnd, clamp, entryBeat, sungNotes } from './logic.js';
+import { VOICES, VOICE_NAMES, LINES, noteEnd, clamp, entryBeat, partLine, splits, sungNotes, measureAt } from './logic.js';
 import { SOUNDS } from './sound.js';
 import * as T from './theory.js';
 
@@ -21,6 +21,7 @@ export class Sing {
   constructor(player) {
     this.player = player;
     this.voice = keep.get('voice', 'S');
+    this.half = Object.fromEntries(VOICES.map(v => [v, +keep.get(`half.${v}`, 1) === 2 ? 2 : 1]));   // soprano 1 or 2, and so on
     this.names = keep.get('names', 'abc');
     this.view = keep.get('view', 'line');
     this.hear = 'me';
@@ -45,6 +46,7 @@ export class Sing {
       return b;
     }));
     const pick = (box, key, act) => { $(box).onclick = e => { const b = e.target.closest('button'); if (b) act(b.dataset[key]); }; };
+    pick('half', 'half', h => { this.half[this.voice] = +h; keep.set(`half.${this.voice}`, h); this.setVoice(this.voice); });
     pick('names', 'names', v => { this.names = v; keep.set('names', v); this.paint(); });
     pick('lineView', 'view', v => { this.view = v; keep.set('view', v); this.fit(); this.follow(true); });
     pick('hear', 'hear', v => { this.hear = v; this.mix(); });
@@ -101,7 +103,7 @@ export class Sing {
     this.setVoice(this.voice);
   }
   /** Called when the singer view is shown again, after notes may have been fixed. */
-  show() { this.drawn = null; if (!this.score.image) this.engrave(); this.paint(); this.fit(); this.mix(); this.pace(); this.follow(true); this.update(); }
+  show() { this.drawn = null; this.showHalves(); if (!this.score.image) this.engrave(); this.paint(); this.fit(); this.mix(); this.pace(); this.follow(true); this.update(); }
 
   /** A score with no photo gets a simple drawn staff, one long line. */
   engrave() {
@@ -112,8 +114,8 @@ export class Sing {
     for (const top of Object.values(tops)) for (let i = 0; i < 5; i++)
       g.append(svg('line', { x1: 0, x2: width, y1: top + i * u, y2: top + i * u }));
     for (const m of s.measures) g.append(svg('line', { x1: 40 + m.start * px, x2: 40 + m.start * px, y1: tops.G, y2: tops.F + 4 * u }));
-    for (const v of VOICES) for (const n of s.voices[v]) {
-      const top = 'SA'.includes(v) ? tops.G : tops.F, { pos } = T.place(n.midi, s.fifths, 'SA'.includes(v) ? 'G' : 'F');
+    for (const v of LINES) for (const n of s.voices[v]) {
+      const top = 'SA'.includes(v[0]) ? tops.G : tops.F, { pos } = T.place(n.midi, s.fifths, 'SA'.includes(v[0]) ? 'G' : 'F');
       const x = 60 + n.start * px, y = top + 4 * u - pos * u / 2;
       this.spots[n.id] = { x, y };
       for (let p = -2; p >= pos; p -= 2) g.append(svg('line', { x1: x - u, x2: x + u, y1: top + 4 * u - p * u / 2, y2: top + 4 * u - p * u / 2 }));
@@ -128,7 +130,7 @@ export class Sing {
     this.unit = u;
   }
   spot(n) { return this.score.image ? (n.x == null ? null : n) : this.spots[n.id]; }
-  get line() { return sungNotes(this.score, this.voice); }
+  get line() { return partLine(this.score, this.voice, this.half[this.voice]); }
   current() {
     const p = this.player.position();
     return this.line.find(n => noteEnd(n) > p + .001) || this.line.at(-1);
@@ -140,6 +142,7 @@ export class Sing {
     press('iSing', 'voice', v);
     $('sing').dataset.voice = v;
     if (!this.score) return;
+    this.showHalves();
     if (this.quiz) this.startQuiz();
     this.paint();
     this.fit();
@@ -147,6 +150,18 @@ export class Sing {
     this.pace();
     this.follow(true);
     this.update();
+  }
+
+  /** Asks "1 or 2?" only when this voice splits in this hymn. */
+  showHalves() {
+    const v = this.voice, s = this.score, on = splits(s, v);
+    $('halfTool').hidden = !on;
+    if (!on) return;
+    for (const b of $('half').children) b.textContent = `${VOICE_NAMES[v]} ${b.dataset.half}, ${b.dataset.half === '1' ? 'higher' : 'lower'}`;
+    press('half', 'half', String(this.half[v]));
+    const bars = [...new Set(sungNotes(s, `${v}2`).map(n => measureAt(s, n.start) + 1))];
+    const list = bars.length > 1 ? `${bars.slice(0, -1).join(', ')} and ${bars.at(-1)}` : bars[0];
+    $('halfNote').textContent = `This voice splits in measure${bars.length > 1 ? "s" : ""} ${list}. Everywhere else you all sing the same notes.`;
   }
 
   mix() {
@@ -163,6 +178,7 @@ export class Sing {
       m[v].mute = m[v].solo = false;
       m[v].volume = { only: mine ? 1 : 0, me: mine ? 1 : .22, all: .8, without: mine ? 0 : .8 }[this.hear];
     }
+    m.other = splits(this.score, this.voice) ? { bus: `${this.voice}${3 - this.half[this.voice]}`, volume: { only: 0, me: .22, all: .8, without: .8 }[this.hear] } : null;
     Object.assign(m.O, { mute: this.hear === 'only', solo: false, volume: this.organ });
     this.player.setMix();
   }
@@ -178,12 +194,12 @@ export class Sing {
     const over = $('over'), u = this.unit, { fifths } = this.score;
     over.setAttribute('viewBox', `0 0 ${this.size.width} ${this.size.height}`);
     this.dots = {};
-    const mine = [], others = [];
-    for (const v of VOICES) for (const n of sungNotes(this.score, v)) {
+    const mine = [], others = [], line = new Set(this.line);
+    for (const v of LINES) for (const n of sungNotes(this.score, v)) {
       const p = this.spot(n);
       if (!p) continue;
-      const own = v === this.voice, text = own && this.names !== 'off' && !this.quiz;
-      const g = svg('g', { class: `dot ${v}${own ? ' own' : ''}${text ? ' named' : ''}`, transform: `translate(${p.x} ${p.y})` });
+      const own = line.has(n), text = own && this.names !== 'off' && !this.quiz;
+      const g = svg('g', { class: `dot ${v[0]}${own ? ' own' : ''}${text ? ' named' : ''}`, transform: `translate(${p.x} ${p.y})` });
       g.append(svg('circle', { r: u * (own ? 1.02 : .8) }));
       if (text) {
         const t = this.names === 'abc' ? T.spell(n.midi, fifths).name : T.solfa(n.midi, fifths);
@@ -264,11 +280,11 @@ export class Sing {
   update() {
     if (!this.score || $('sing').hidden) return;
     const pos = this.player.position(), now = pos < this.score.intro - .001 ? {} : T.soundingAt(this.score, pos);
-    const key = VOICES.map(v => now[v]?.id).join() + this.voice + this.names;
+    const key = LINES.map(v => now[v]?.id).join() + this.voice + this.half[this.voice] + this.names;
     if (key !== this.drawn) {
       this.drawn = key;
       for (const d of this.lit || []) d.classList.remove('now');
-      this.lit = VOICES.map(v => now[v] && this.dots[`${v}${now[v].id}`]).filter(Boolean);
+      this.lit = LINES.map(v => now[v] && this.dots[`${v}${now[v].id}`]).filter(Boolean);
       for (const d of this.lit) d.classList.add('now');
       this.card();
     }
@@ -325,7 +341,7 @@ export class Sing {
     $('noteHint').textContent = at.hint;
     $('noteLength').textContent = `${T.lengthWords(whole.dur, beatType)}${whole.dur > n.dur + .01 || n.tie ? ', tied. Hold it, do not sing it again.' : ''}`;
     $('noteMove').textContent = T.move(n, T.nextSung(this.line, n), fifths);
-    $('noteBlend').replaceChildren(...T.blend(this.score, this.voice, n).map(t => Object.assign(document.createElement('li'), { textContent: t })));
+    $('noteBlend').replaceChildren(...T.blend(this.score, n).map(t => Object.assign(document.createElement('li'), { textContent: t })));
     this.ladder($('ladder'), at.pos, true, n);
   }
 

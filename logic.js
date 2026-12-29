@@ -3,6 +3,11 @@
 export const VOICES = ['S', 'A', 'T', 'B'];
 export const PARTS = [...VOICES, 'O'];   // O is the organ
 export const VOICE_NAMES = { S: 'Soprano', A: 'Alto', T: 'Tenor', B: 'Bass' };
+// Where a voice splits, score.voices.S is Soprano 1 and score.voices.S2 holds what Soprano 2 sings instead.
+export const SECONDS = VOICES.map(v => `${v}2`);
+export const LINES = [...VOICES, ...SECONDS];
+/** S -> Soprano, S2 -> Soprano 2, O -> Organ. */
+export const partName = p => p === 'O' ? 'Organ' : VOICE_NAMES[p[0]] + (p[1] ? ` ${p[1]}` : '');
 const EPS = 0.02;
 
 export const noteEnd = n => n.start + n.dur;
@@ -25,7 +30,7 @@ export function noteName(midi, fifths = 0) {
 export function scoreEnd(score) {
   let end = 0;
   for (const m of score.measures) end = Math.max(end, m.start + m.length);
-  for (const v of VOICES) for (const n of score.voices[v]) end = Math.max(end, noteEnd(n));
+  for (const v of LINES) for (const n of score.voices[v] || []) end = Math.max(end, noteEnd(n));
   for (const n of score.organ || []) end = Math.max(end, noteEnd(n));
   return end;
 }
@@ -39,6 +44,15 @@ export function measureAt(score, beat) {
 /** What a voice sings: its notes after the organ introduction. */
 export const sungNotes = (score, v) => score.intro > 0 ? score.voices[v].filter(n => n.start >= score.intro - EPS) : score.voices[v];
 
+const overlap = (a, b) => a.start < noteEnd(b) - EPS && noteEnd(a) > b.start + EPS;
+export const splits = (score, v) => sungNotes(score, `${v}2`).length > 0;
+/** One singer's notes. Halves of a voice share every note where it does not split. */
+export function partLine(score, v, half) {
+  const main = sungNotes(score, v), second = sungNotes(score, `${v}2`);
+  if (half !== 2 || !second.length) return main;
+  return [...main.filter(n => !second.some(o => overlap(n, o))), ...second].sort((a, b) => a.start - b.start);
+}
+
 /** Start of the bar where the choir comes in. */
 export function entryBeat(score) {
   if (!score) return 0;
@@ -48,7 +62,7 @@ export function entryBeat(score) {
 
 export function normalizeScore(score) {
   score.voices ||= {};
-  for (const v of VOICES) (score.voices[v] ||= []).sort((a, b) => a.start - b.start);
+  for (const v of LINES) (score.voices[v] ||= []).sort((a, b) => a.start - b.start);
   score.measures ||= [];
   score.warnings ||= [];
   score.intro ||= 0;
@@ -79,7 +93,7 @@ export function mergeTies(notes) {
 /** Organ events: its printed notes, or the four voices when the page has no organ staff. */
 export function organEvents(score) {
   const all = score.organ ? score.organ.map(n => ({ start: n.start, end: noteEnd(n), midi: n.midi }))
-    : VOICES.flatMap(v => mergeTies(score.voices[v]));
+    : LINES.flatMap(v => mergeTies(score.voices[v]));
   const last = new Map(), out = [];
   for (const e of all.sort((a, b) => a.start - b.start || a.midi - b.midi || b.end - a.end)) {
     const old = last.get(e.midi);
@@ -92,7 +106,14 @@ export function organEvents(score) {
   return out;
 }
 
-export const partEvents = (score, part) => part === 'O' ? organEvents(score) : mergeTies(sungNotes(score, part));
+/** What sounds for a part. `bus` tells the halves apart: S for all sopranos, S1 and S2 where they split. */
+export function partEvents(score, part) {
+  if (part === 'O') return organEvents(score).map(e => ({ ...e, bus: 'O' }));
+  const second = sungNotes(score, `${part}2`), hit = e => second.some(o => overlap({ start: e.start, dur: e.end - e.start }, o));
+  return [...mergeTies(sungNotes(score, part)).map(e => ({ ...e, bus: hit(e) ? `${part}1` : part })),
+    ...mergeTies(second).map(e => ({ ...e, bus: `${part}2` }))];
+}
+export const BUSES = [...VOICES.flatMap(v => [v, `${v}1`, `${v}2`]), 'O'];
 
 /** Extra beats on the very last note: half its length again, one beat at least. */
 export function lastHold(score) {
@@ -124,7 +145,9 @@ export function effectiveGains(mix) {
     let g = m.mute || (anySolo && !m.solo) ? 0 : m.volume;
     if (mix.practice) g *= mix.practice === v ? 1 : 0.2;
     out[v] = g;
+    if (v !== 'O') out[`${v}1`] = out[`${v}2`] = g;
   }
+  if (mix.other) out[mix.other.bus] = mix.other.volume;   // the half of my voice that I do not sing
   return out;
 }
 
@@ -191,6 +214,7 @@ export class History {
 
 // ---------- Editing. Each returns {ok, message?, voice?, id?}; when ok is false nothing changed. ----------
 
+let serial = 0;
 const fail = message => ({ ok: false, message });
 const find = (score, voice, id) => {
   const notes = score.voices[voice];
@@ -200,7 +224,7 @@ const find = (score, voice, id) => {
 
 /** Clears tie flags that no longer continue the previous note. */
 export function cleanTies(score) {
-  for (const v of VOICES) {
+  for (const v of LINES) {
     let prev = null;
     for (const n of score.voices[v]) {
       if (n.tie && !joins(prev, n)) n.tie = false;
@@ -227,12 +251,29 @@ export function shiftPitch(score, voice, id, delta) {
   return { ok: true, message: b > a ? 'Tied notes moved together.' : '' };
 }
 
+/** The note the other half of the voice sings at the same moment. */
+const twin = (score, voice, note) => (score.voices[voice[1] ? voice[0] : `${voice}2`] || []).find(n => Math.abs(n.start - note.start) < EPS);
+
+/** Splits a note: the first half keeps it, the second half gets a new one a third lower. */
+export function splitNote(score, voice, id) {
+  const { note } = find(score, voice, id), key = `${voice[0]}2`;
+  if (voice[1] || score.voices[key].some(n => overlap(n, note))) return fail('This note is split already.');
+  const made = { ...note, id: `new-${Date.now().toString(36)}-${serial++}`, tie: false };
+  score.voices[key].push(made);
+  score.voices[key].sort((a, b) => a.start - b.start);
+  const scale = [0, 2, 4, 5, 7, 9, 11].map(s => (s + ((score.fifths * 7) % 12 + 12)) % 12);
+  shiftPitch(score, key, made.id, scale.includes((note.midi - 3) % 12) ? -3 : -4);
+  return { ok: true, message: `Split. This is the ${partName(key)} note. Set its pitch from the paper.`, voice: key, id: made.id };
+}
+
 export function setDuration(score, voice, id, dur) {
   const { note, next } = find(score, voice, id);
   const room = (next ? next.start : scoreEnd(score)) - note.start;
   const d = round(Math.min(dur, room));
   if (d <= 0 || Math.abs(d - note.dur) < 1e-6)
     return fail(dur > note.dur ? 'No room: the next note starts right after. Move or shorten that one first.' : 'Length did not change.');
+  const pair = twin(score, voice, note);
+  if (pair && Math.abs(pair.dur - note.dur) < EPS) pair.dur = d;
   note.dur = d;
   cleanTies(score);
   return { ok: true, message: d < dur - 1e-6 ? 'Made as long as fits before the next note.' : '' };
@@ -243,14 +284,21 @@ export function moveStart(score, voice, id, delta) {
   const start = round(note.start + delta);
   if (start < 0 || (prev && start < noteEnd(prev) - EPS)) return fail('No room: the note before is in the way.');
   if (start + note.dur > (next ? next.start : scoreEnd(score)) + EPS) return fail('No room: the note after is in the way.');
+  const pair = twin(score, voice, note);
+  if (pair) pair.start = start;
   note.start = start;
   cleanTies(score);
   return { ok: true };
 }
 
 export function removeNote(score, voice, id) {
-  const { notes, i } = find(score, voice, id);
+  const { notes, i, note } = find(score, voice, id), pair = voice[1] ? null : twin(score, voice, note);
   notes.splice(i, 1);
+  if (pair) {   // the other half's note becomes everybody's note
+    const second = score.voices[`${voice}2`];
+    second.splice(second.indexOf(pair), 1);
+    notes.splice(i, 0, pair);
+  }
   cleanTies(score);
   return { ok: true, voice, id: null };
 }
@@ -259,14 +307,14 @@ export function assignVoice(score, voice, id, target) {
   const { notes, i, note } = find(score, voice, id);
   const other = score.voices[target];
   const hits = other.filter(n => n.start < noteEnd(note) - EPS && noteEnd(n) > note.start + EPS);
-  let message = `Moved to ${VOICE_NAMES[target]}.`;
+  let message = `Moved to ${partName(target)}.`;
   if (hits.length) {
     const h = hits[0];
     if (hits.length > 1 || Math.abs(h.start - note.start) > EPS || Math.abs(h.dur - note.dur) > EPS)
       return fail(`${VOICE_NAMES[target]} already has a different rhythm here. Clear that space first.`);
     other.splice(other.indexOf(h), 1);
     notes.push(h);
-    message = `Swapped with the ${VOICE_NAMES[target]} note.`;
+    message = `Swapped with the ${partName(target)} note.`;
   }
   notes.splice(i, 1);
   other.push(note);
@@ -276,7 +324,6 @@ export function assignVoice(score, voice, id, target) {
   return { ok: true, message, voice: target, id };
 }
 
-let serial = 0;
 export function addNote(score, voice, from) {
   const notes = score.voices[voice];
   const end = scoreEnd(score);
@@ -290,11 +337,11 @@ export function addNote(score, voice, from) {
   const next = notes.find(n => n.start >= at - EPS);
   const room = (next ? next.start : end) - at;
   if (room < 0.25 - EPS || at > from + (measure ? measure.length : 4))
-    return fail(`No empty space for ${VOICE_NAMES[voice]} here. Shorten or delete a note first.`);
+    return fail(`No empty space for ${partName(voice)} here. Shorten or delete a note first.`);
   const near = [...notes].sort((a, b) => Math.abs(a.start - at) - Math.abs(b.start - at))[0];
   const note = {
     id: `new-${Date.now().toString(36)}-${serial++}`, start: round(at), dur: round(Math.min(1, room)),
-    midi: near ? near.midi : { S: 69, A: 64, T: 57, B: 48 }[voice], x: null, y: null, tie: false,
+    midi: near ? near.midi : { S: 69, A: 64, T: 57, B: 48 }[voice[0]], x: null, y: null, tie: false,
   };
   notes.push(note);
   notes.sort((a, b) => a.start - b.start);

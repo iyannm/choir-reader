@@ -1,5 +1,5 @@
 // Plain-words music theory for singers. Pure functions, no DOM.
-import { VOICES, VOICE_NAMES, noteEnd } from './logic.js';
+import { LINES, noteEnd, partName } from './logic.js';
 
 const LETTERS = 'CDEFGAB';
 const FLAT = [[0, 0], [1, -1], [1, 0], [2, -1], [2, 0], [3, 0], [4, -1], [4, 0], [5, -1], [5, 0], [6, -1], [6, 0]];
@@ -76,26 +76,27 @@ export function chordOf(midis) {
   return null;
 }
 
-export const soundingAt = (score, beat) => Object.fromEntries(VOICES.map(v =>
-  [v, score.voices[v].find(n => n.start <= beat + .001 && noteEnd(n) > beat + .001)]).filter(([, n]) => n));
+export const soundingAt = (score, beat) => Object.fromEntries(LINES.map(v =>
+  [v, (score.voices[v] || []).find(n => n.start <= beat + .001 && noteEnd(n) > beat + .001)]).filter(([, n]) => n));
 
-export function blend(score, voice, note) {
-  const now = soundingAt(score, note.start), others = VOICES.filter(v => v !== voice && now[v]);
+export function blend(score, note) {
+  const now = soundingAt(score, note.start), others = LINES.filter(v => now[v] && now[v].id !== note.id);
+  const name = v => now[`${v}2`] ? `${partName(v)} 1` : partName(v);
   const out = [];
-  const same = others.filter(v => now[v].midi === note.midi).map(v => VOICE_NAMES[v]);
-  const octave = others.filter(v => now[v].midi !== note.midi && mod(now[v].midi - note.midi, 12) === 0).map(v => VOICE_NAMES[v]);
+  const same = others.filter(v => now[v].midi === note.midi).map(name);
+  const octave = others.filter(v => now[v].midi !== note.midi && mod(now[v].midi - note.midi, 12) === 0).map(name);
   if (same.length) out.push(`Same note as ${same.join(' and ')}. Sound like one voice.`);
   else if (octave.length) out.push(`Same letter as ${octave.join(' and ')}, an octave apart. Match their vowel.`);
   const chord = others.length >= 2 && chordOf([note, ...others.map(v => now[v])].map(n => n.midi));
   if (chord) {
     const part = chord.set.indexOf(mod(note.midi, 12));
-    const name = spell(chord.root, score.fifths).name + ({ major: '', minor: ' minor', seventh: '7', diminished: ' diminished' }[chord.quality] ?? ` ${chord.quality}`);
+    const root = spell(chord.root, score.fifths).name + ({ major: '', minor: ' minor', seventh: '7', diminished: ' diminished' }[chord.quality] ?? ` ${chord.quality}`);
     const gap = part < 0 ? 0 : mod(note.midi - chord.root, 12);
     const role = gap === 0 ? 'the root. Sing it steady, others tune to you.'
       : gap <= 4 ? 'the third. It gives the chord its color, so keep it in tune and not too loud.'
       : gap <= 7 ? 'the fifth. Listen for the root and lock in with it.'
       : 'the seventh. Lean on it gently.';
-    out.push(`Chord: ${name}. You have ${role}`);
+    out.push(`Chord: ${root}. You have ${role}`);
   }
   if (!out.length) out.push(others.length ? 'Listen for the other voices around you.' : 'You sing alone here.');
   return out;

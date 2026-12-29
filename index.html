@@ -61,6 +61,10 @@
 
   <main id="sing" class="sing">
     <div id="iSing" class="ising" role="group" aria-label="The voice you sing"></div>
+    <div id="halfTool" class="halves" hidden>
+      <div id="half" class="seg" role="group" aria-label="Which half of your voice you sing"><button type="button" data-half="1"></button><button type="button" data-half="2"></button></div>
+      <p id="halfNote" class="quiet"></p>
+    </div>
     <div class="paper">
       <div id="strip" class="strip" tabindex="0" aria-label="Your music. Tap a note to go there.">
         <div id="film" class="film"><img id="filmImg" alt="The hymn page"><svg id="over" class="over" aria-hidden="true"></svg></div>
@@ -150,6 +154,7 @@
           </div></div>
           <div class="field"><span>Give to</span><div id="giveVoice" class="seg voices" role="group" aria-label="Give this note to another voice"></div></div>
           <div class="row"><button id="tie" type="button">Tied to note before</button><button id="del" type="button">Delete note</button></div>
+          <div class="row"><button id="split" type="button">Split into 1 and 2</button></div>
         </fieldset>
         <div class="row"><button id="add" type="button">Add note</button><button id="undo" type="button">Undo</button><button id="redo" type="button">Redo</button></div>
       </section>

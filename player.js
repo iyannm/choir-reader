@@ -1,4 +1,4 @@
-import { PARTS, Clock, clamp, effectiveGains, encodeWav, entryBeat, legsOf, partEvents, scoreEnd } from './logic.js';
+import { BUSES, PARTS, Clock, clamp, effectiveGains, encodeWav, entryBeat, legsOf, partEvents, scoreEnd } from './logic.js';
 import { LONGEST_RELEASE, loadNotes, makeChannel, makeKit, startNote } from './sound.js';
 
 const LOOKAHEAD = 0.15, TICK_MS = 30, BREATH = 0.045, MASTER = 0.2;
@@ -60,8 +60,8 @@ export class Player {
       this.master.connect(limiter).connect(ctx.destination);
       const gains = effectiveGains(this.mix);
       this.bus = {};
-      for (const v of PARTS) {
-        this.bus[v] = makeChannel(this.kit, v, this.master);
+      for (const v of BUSES) {
+        this.bus[v] = makeChannel(this.kit, v[0], this.master);
         this.bus[v].gain.gain.value = gains[v];
       }
       this.solo = makeChannel(this.kit, 'S', this.master);   // for hearing one note
@@ -72,7 +72,7 @@ export class Player {
   setScore(score) {
     this.score = score;
     this.total = scoreEnd(score);
-    this.events = PARTS.flatMap(v => partEvents(score, v).map(e => ({ ...e, voice: v })));
+    this.events = PARTS.flatMap(v => partEvents(score, v).map(e => ({ ...e, voice: e.bus })));
     this.#route();
     this.#load();
     this.active = this.active.filter(a => {
@@ -86,7 +86,7 @@ export class Player {
   setMix() {
     if (!this.ctx) return;
     const gains = effectiveGains(this.mix);
-    for (const v of PARTS) this.bus[v].gain.gain.setTargetAtTime(gains[v], this.ctx.currentTime, 0.02);
+    for (const v of BUSES) this.bus[v].gain.gain.setTargetAtTime(gains[v], this.ctx.currentTime, 0.02);
   }
 
   setTempo(bpm) {
@@ -278,7 +278,7 @@ export class Player {
   }
 }
 
-/** Renders a practice track in the browser. gains: {S,A,T,B,O}, leave a part out to silence it. */
+/** Renders a practice track in the browser. gains: {S,A,T,B,O}, leave a part out to silence it. S1 and S2 can differ from S. */
 export async function renderWav(score, { tempo, gains, countIn, sound = 'organ', skipIntro = false, verses }) {
   const RATE = 32000, spb = 60 / tempo;
   const bar = countIn ? (score.beats || 4) * 4 / (score.beatType || 4) * spb : 0;
@@ -290,12 +290,13 @@ export async function renderWav(score, { tempo, gains, countIn, sound = 'organ',
   master.gain.value = MASTER;
   master.connect(ctx.destination);
   const t0 = countIn ? countInClicks(ctx, master, score, tempo, 0.1, []) : 0.1;
-  const jobs = [], used = PARTS.filter(v => gains[v]);
-  await Promise.all(used.map(v => loadNotes(v === 'O' ? 'organ' : sound, partEvents(score, v).map(e => e.midi), 30)));
+  const jobs = [], used = BUSES.filter(v => gains[v] ?? gains[v[0]]);
+  await Promise.all(used.map(v => loadNotes(v === 'O' ? 'organ' : sound, partEvents(score, v[0]).filter(e => e.bus === v).map(e => e.midi), 30)));
   for (const v of used) {
-    const channel = makeChannel(kit, v, master);
-    channel.gain.gain.value = gains[v];
-    const events = partEvents(score, v);
+    const events = partEvents(score, v[0]).filter(e => e.bus === v);
+    if (!events.length) continue;
+    const channel = makeChannel(kit, v[0], master);
+    channel.gain.gain.value = gains[v] ?? gains[v[0]];
     let from = 0;
     for (const l of legs) {
       for (const e of events) {
