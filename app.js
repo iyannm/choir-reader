@@ -4,6 +4,7 @@ import { Player, renderWav } from './player.js';
 import { Roll } from './roll.js';
 import { Sing } from './sing.js';
 import { Shelf } from './shelf.js';
+import { Home, show as numberOf } from './lineup.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -35,7 +36,10 @@ async function api(path, options) {
   }
   return res;
 }
+let homeHash = '#/services';   // where "Back" goes
 const getJson = async path => shelf ? shelf.get(path) : (await api(path)).json();
+
+const home = new Home({ phone, getJson, api });
 
 // ---------- Saving ----------
 
@@ -97,6 +101,7 @@ function showError(box, message) { box.textContent = message; box.hidden = !mess
 
 async function go() {
   const mine = ++route;
+  await home.leave();
   if (score) {
     player.stop();
     if (!await saver.flush() && !confirm('The last changes are not saved. Leave anyway?')) {
@@ -118,31 +123,18 @@ async function go() {
       const s = await getJson(`/scores/${encodeURIComponent(id)}`);
       if (mine === route) openScore(s);
     } catch (e) {
-      if (mine === route) { showHome(); showError($('homeError'), `Could not open that score. ${e.message}`); }
+      if (mine === route) { showHome('hymns'); showError($('homeError'), `Could not open that score. ${e.message}`); }
     }
     return;
   }
-  showHome();
+  showHome(kind);
 }
 
-async function showHome() {
+function showHome(tab) {
   showPage('home');
   showError($('homeError'), '');
-  const note = $('scoresNote');
-  note.hidden = false;
-  note.textContent = 'Loading…';
-  $('scores').replaceChildren();
-  try {
-    const list = await getJson('/scores');
-    $('scores').replaceChildren(...list.map(s => {
-      const raw = typeof s.created === 'number' && s.created < 1e12 ? s.created * 1000 : s.created;
-      const d = new Date(raw);
-      return el('li', {}, el('a', { href: `#/score/${encodeURIComponent(s.id)}` },
-        el('span', { textContent: s.title || 'Untitled' }), el('span', { textContent: isNaN(d) ? '' : d.toLocaleDateString() })));
-    }));
-    note.textContent = 'None yet. Add a page above.';
-    note.hidden = list.length > 0;
-  } catch (e) { note.textContent = `Could not load your scores. ${e.message}`; }
+  homeHash = `#/${tab || 'services'}`;
+  return home.show(tab);
 }
 
 async function upload(list) {
@@ -165,7 +157,7 @@ async function upload(list) {
     if (mine === route) location.hash = `#/job/${encodeURIComponent(jobId)}`;
   } catch (e) {
     if (mine !== route) return;
-    showHome();
+    showHome('add');
     showError($('homeError'), `The file was not sent. ${e.message}`);
   }
 }
@@ -198,8 +190,8 @@ async function watchJob(id, mine) {
 }
 
 $('file').onchange = e => { upload(e.target.files); e.target.value = ''; };
-$('readBack').onclick = () => { if (location.hash && location.hash !== '#/') location.hash = '#/'; else go(); };
-$('back').onclick = () => { if (demo) location.href = location.pathname; else location.hash = '#/'; };
+$('readBack').onclick = () => { if (location.hash !== homeHash) location.hash = homeHash; else go(); };
+$('back').onclick = () => { if (demo) location.href = location.pathname; else location.hash = homeHash; };
 for (const type of ['dragover', 'dragleave', 'drop']) addEventListener(type, e => {
   e.preventDefault();
   $('drop').classList.toggle('over', type === 'dragover');
@@ -225,6 +217,9 @@ function openScore(s) {
   voice = 'S';
   saver.reset();
   $('title').value = score.title || '';
+  $('hymnNo').textContent = score.number ? numberOf({ number: score.number, now: home.now?.get(score.number) }) : '';
+  $('checkBox').hidden = !score.fromBook || readOnly;
+  $('checked').checked = !!score.checked;
   document.title = `${score.title || 'Untitled'} - Choir Reader`;
   player.loop.on = $('loopOn').checked = false;
   player.setScore(score);
@@ -312,7 +307,7 @@ function draw() {
   if (mode === 'sing') sing.update();
   const m = L.measureAt(score, pos), unit = 4 / (score.beatType || 4);
   const part = [player.verses > 1 && pos >= score.intro - 0.001 && `Stanza ${player.verse} of ${player.verses}`,
-    pos < L.entryBeat(score) - 0.001 ? 'Introduction' : score.refrain != null && pos >= score.refrain - 0.001 && 'Refrain'].filter(Boolean).join(', ');
+    pos < L.entryBeat(score) - 0.001 ? 'Introduction' : score.form?.length ? (p => p !== 'Stanza' && p)(L.partAt(score, pos, player.verse)) : score.refrain != null && pos >= score.refrain - 0.001 && 'Refrain'].filter(Boolean).join(', ');
   $('where').textContent = player.countingIn ? 'Count-in' :
     `${part ? `${part}. ` : ''}Measure ${m + 1} of ${score.measures.length}, beat ${Math.floor((pos - score.measures[m].start) / unit + 0.001) + 1}`;
   if (score.image && mode === 'fix') drawMarks(pos, gains);
@@ -519,7 +514,19 @@ function showForm() {
   $('introBars').max = score.measures.length - 1;
   $('introBars').value = Math.max(0, n);
   $('verseCount').value = score.verses;
+  const printed = !!score.form?.length;   // hymns from the book carry their own order
+  $('introBars').disabled = $('verseCount').disabled = printed;
+  $('orderNote').textContent = printed ? `Order from the book: ${score.order}${score.form.some(p => p.part === 'Amen') ? ', then Amen' : ''}. The very last note is held longer.`
+    : 'After the introduction it plays stanza and refrain once per stanza. The very last note is held longer.';
 }
+$('checked').onchange = async e => {
+  const target = score, on = e.target.checked;
+  try {
+    if (!await saver.flush()) throw new Error('Your last changes are not saved yet.');
+    await api(`/scores/${target.id}/checked`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ checked: on }) });
+    target.checked = on;
+  } catch (err) { e.target.checked = !on; $('editMsg').textContent = `Not saved. ${err.message}`; }
+};
 $('introBars').onchange = e => {
   const n = clamp(Math.round(+e.target.value) || 0, 0, score.measures.length - 1);
   score.intro = score.measures[n].start;
@@ -707,7 +714,6 @@ addEventListener('keyup', e => {
 });
 
 if (shelf) {
-  $('drop').hidden = true;
   $('lockForm').onsubmit = async e => {
     e.preventDefault();
     showError($('lockError'), '');

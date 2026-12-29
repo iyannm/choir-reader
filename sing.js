@@ -17,6 +17,8 @@ const keep = {
 };
 const press = (box, key, value) => { for (const b of $(box).children) b.setAttribute('aria-pressed', b.dataset[key] === value); };
 
+const WAYS = { unison: 'Unison', women: 'Women, one voice', men: 'Men, one voice', SA: 'S and A only', TB: 'T and B only', ST: 'S and T only', SAT: 'S, A and T only' };
+
 export class Sing {
   constructor(player) {
     this.player = player;
@@ -129,8 +131,10 @@ export class Sing {
     this.score.unit ??= u;
     this.unit = u;
   }
-  spot(n) { return this.score.image ? (n.x == null ? null : n) : this.spots[n.id]; }
-  get line() { return partLine(this.score, this.voice, this.half[this.voice]); }
+  spot(n) { return this.score.image ? (n.x == null ? null : n) : this.spots[n.id.replace(/^.=/, '')]; }
+  /** The score as this stanza sings it. */
+  get now() { return this.player.sungNow(); }
+  get line() { return partLine(this.now, this.voice, this.half[this.voice]); }
   current() {
     const p = this.player.position();
     return this.line.find(n => noteEnd(n) > p + .001) || this.line.at(-1);
@@ -194,8 +198,8 @@ export class Sing {
     const over = $('over'), u = this.unit, { fifths } = this.score;
     over.setAttribute('viewBox', `0 0 ${this.size.width} ${this.size.height}`);
     this.dots = {};
-    const mine = [], others = [], line = new Set(this.line);
-    for (const v of LINES) for (const n of sungNotes(this.score, v)) {
+    const shown = this.painted = this.now, mine = [], others = [], line = new Set(this.line);
+    for (const v of LINES) for (const n of sungNotes(shown, v)) {
       const p = this.spot(n);
       if (!p) continue;
       const own = line.has(n), text = own && this.names !== 'off' && !this.quiz;
@@ -279,7 +283,9 @@ export class Sing {
 
   update() {
     if (!this.score || $('sing').hidden) return;
-    const pos = this.player.position(), now = pos < this.score.intro - .001 ? {} : T.soundingAt(this.score, pos);
+    if (this.painted !== this.now && !this.quiz) this.paint();   // the next stanza is sung another way
+    this.cue();
+    const pos = this.player.position(), now = pos < this.score.intro - .001 ? {} : T.soundingAt(this.now, pos);
     const key = LINES.map(v => now[v]?.id).join() + this.voice + this.half[this.voice] + this.names;
     if (key !== this.drawn) {
       this.drawn = key;
@@ -289,6 +295,20 @@ export class Sing {
       this.card();
     }
     if (this.player.playing) this.follow(false);
+  }
+
+  /** Who sings here, as the book says it: "Unison", "S and T only"... */
+  cue() {
+    const { singers, ways } = this.score, verse = this.player.verse, all = !singers?.length;
+    let text = '';
+    if (!all) {
+      const pos = Math.max(this.player.position(), this.score.intro || 0) + .001;
+      const way = ways?.find(w => w.verse === verse && pos >= w.a && pos < w.b);
+      const who = way ? WAYS[way.who] || way.who : singers.filter(c => c.start <= pos).at(-1)?.who;
+      const rests = !this.line.some(n => n.start >= pos - 1 && n.start < pos + 4) && ` Your voice rests here.`;
+      if (who && (who !== 'SATB' || singers.length > 1 || ways?.length)) text = `Now: ${who === 'SATB' ? 'all four voices' : who}.${rests || ''}`;
+    }
+    if (text !== this.said) { this.said = $('cue').textContent = text; }
   }
 
   tap(e) {
@@ -341,7 +361,7 @@ export class Sing {
     $('noteHint').textContent = at.hint;
     $('noteLength').textContent = `${T.lengthWords(whole.dur, beatType)}${whole.dur > n.dur + .01 || n.tie ? ', tied. Hold it, do not sing it again.' : ''}`;
     $('noteMove').textContent = T.move(n, T.nextSung(this.line, n), fifths);
-    $('noteBlend').replaceChildren(...T.blend(this.score, n).map(t => Object.assign(document.createElement('li'), { textContent: t })));
+    $('noteBlend').replaceChildren(...T.blend(this.now, n).map(t => Object.assign(document.createElement('li'), { textContent: t })));
     this.ladder($('ladder'), at.pos, true, n);
   }
 

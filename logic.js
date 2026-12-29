@@ -44,6 +44,31 @@ export function measureAt(score, beat) {
 /** What a voice sings: its notes after the organ introduction. */
 export const sungNotes = (score, v) => score.intro > 0 ? score.voices[v].filter(n => n.start >= score.intro - EPS) : score.voices[v];
 
+/**
+ * The score as one stanza sings it. Some hymns say "Stanza 1: unison, stanza 2: SATB" over the same notes:
+ * score.ways = [{a, b, verse, who}] lists where a stanza differs from the notes in score.voices.
+ */
+const SILENT = { SA: 'TB', TB: 'SA', ST: 'AB', SAT: 'B', women: 'TB', men: 'SA' };
+export function sungIn(score, verse) {
+  const ways = (score.ways || []).filter(w => w.verse === verse);
+  if (!ways.length) return score;
+  const voices = Object.fromEntries(LINES.map(v => [v, score.voices[v] || []]));
+  for (const { a, b, who } of ways) {
+    const inside = n => n.start >= a - EPS && n.start < b - EPS, together = ['unison', 'women', 'men'].includes(who);
+    const tune = (score.voices.S.some(inside) ? score.voices.S : score.voices.T).filter(inside);
+    for (const v of LINES) {
+      const quiet = (SILENT[who] || '').includes(v[0]);
+      if (!quiet && !together) continue;
+      voices[v] = voices[v].filter(n => !inside(n));
+      if (quiet || v[1]) continue;
+      const low = 'TB'.includes(v);   // men sing the tune an octave lower
+      voices[v].push(...tune.map(n => ({ ...n, id: v === 'S' ? n.id : `${v}=${n.id}`, midi: n.midi - (low ? 12 : 0), clef: low ? 'G8' : 'G' })));
+      voices[v].sort((x, y) => x.start - y.start);
+    }
+  }
+  return { ...score, voices };
+}
+
 const overlap = (a, b) => a.start < noteEnd(b) - EPS && noteEnd(a) > b.start + EPS;
 export const splits = (score, v) => sungNotes(score, `${v}2`).length > 0;
 /** One singer's notes. Halves of a voice share every note where it does not split. */
@@ -116,8 +141,8 @@ export function partEvents(score, part) {
 export const BUSES = [...VOICES.flatMap(v => [v, `${v}1`, `${v}2`]), 'O'];
 
 /** Extra beats on the very last note: half its length again, one beat at least. */
-export function lastHold(score) {
-  const end = scoreEnd(score), last = PARTS.flatMap(p => partEvents(score, p)).filter(e => e.end > end - EPS);
+export function lastHold(score, end = scoreEnd(score)) {
+  const last = PARTS.flatMap(p => partEvents(score, p)).filter(e => Math.abs(e.end - end) < EPS);
   return last.length ? Math.max(1, Math.max(...last.map(e => e.end - e.start)) / 2) : 0;
 }
 
@@ -126,6 +151,7 @@ export function lastHold(score) {
  * Each leg plays from beat a to beat b, then holds its last notes for `hold` extra beats.
  */
 export function legsOf(score, { skipIntro = false, verses = score.verses || 1 } = {}) {
+  if (score.form?.length) return formLegs(score, skipIntro, verses);
   const end = scoreEnd(score), entry = entryBeat(score), again = Math.max(score.intro || 0, entry), legs = [];
   const holds = (score.holds || []).filter(h => h.beat > 0 && h.beat < end).sort((x, y) => x.beat - y.beat);
   for (let verse = 1; verse <= verses; verse++) {
@@ -135,6 +161,33 @@ export function legsOf(score, { skipIntro = false, verses = score.verses || 1 } 
   }
   return legs;
 }
+
+/** The order printed in the book, like 1-R-2-3-R and then the Amen: score.form = [{a, b, verse, part}]. */
+function formLegs(score, skipIntro, verses) {
+  let parts = score.form;
+  if (verses < (score.verses || 1)) {   // "just one": the first stanza with its refrain, and the Amen
+    const first = parts.filter(p => p.verse === 1), refrain = parts.find(p => p.part === 'Refrain');
+    parts = [...first, ...(refrain && !first.some(p => p.part === 'Refrain') ? [{ ...refrain, verse: 1 }] : []), ...parts.filter(p => p.part === 'Amen' && p.verse !== 1).map(p => ({ ...p, verse: 1 }))];
+  }
+  const road = [], entry = entryBeat(score);
+  for (const { a, b, verse } of [...(skipIntro || !(score.intro > 0) ? [] : [{ a: 0, b: score.intro, verse: 1 }]), ...parts]) {
+    const prev = road.at(-1);
+    if (prev && prev.verse === verse && Math.abs(prev.b - a) < EPS) prev.b = b;
+    else road.push({ a: !road.length && skipIntro ? Math.max(a, entry) : a, b, verse });
+  }
+  const legs = [];
+  road.forEach(({ a, b, verse }, i) => {
+    const holds = (score.holds || []).filter(h => h.beat > a + EPS && h.beat < b + EPS && (!h.verse || h.verse === verse)).sort((x, y) => x.beat - y.beat);
+    for (const h of holds) { legs.push({ a, b: h.beat, hold: h.extra, verse }); a = h.beat; }
+    if (b > a + EPS) legs.push({ a, b, hold: i === road.length - 1 ? lastHold(score, b) : 0, verse });
+  });
+  return legs;
+}
+/** Which part of the song this is: "Stanza", "Refrain", "Coda", "Amen", or null when the score has no printed order. */
+export const partAt = (score, beat, verse) => {
+  const inside = (score.form || []).filter(p => beat >= p.a - 0.001 && beat < p.b - 0.001);
+  return (inside.find(p => p.verse === verse) || inside[0])?.part || null;
+};
 
 /** Final gain per voice from volume, mute, solo and practice mode. */
 export function effectiveGains(mix) {

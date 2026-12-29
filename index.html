@@ -26,16 +26,32 @@
 
 <main id="home" class="page">
   <h1>Choir Reader</h1>
+  <nav id="homeTabs" class="tabs" aria-label="Pages">
+    <a href="#/services" data-tab="services">Services</a><a href="#/hymns" data-tab="hymns">All hymns</a><a href="#/lineup" data-tab="lineup">Line-up</a><a href="#/add" data-tab="add">Add a page</a>
+  </nav>
+  <div id="homeError" class="notice bad" role="alert" hidden></div>
+  <p id="homeNote" class="quiet">Loading…</p>
+  <div id="tab-services"><div id="services"></div></div>
+  <div id="tab-hymns" hidden>
+    <label class="find"><span>Find a hymn</span><input id="find" type="search" placeholder="Number or words of the title" autocomplete="off"></label>
+    <p id="hymnCount" class="quiet" role="status"></p>
+    <ul id="hymns" class="hymns"></ul>
+  </div>
+  <div id="tab-lineup" hidden>
+    <div class="lineuphead"><label>Month <input id="month" type="month"></label><span id="lineupState" class="save" role="status"></span></div>
+    <p class="quiet">Type the numbers from the paper. For a renumbered hymn type both, like 574 (382): new number first, hymnal number in brackets.</p>
+    <div id="monthly" class="monthlyboxes"></div>
+    <div class="gridwrap"><div id="grid" class="grid"></div></div>
+    <button id="addDay" type="button">Add another day</button>
+  </div>
+  <div id="tab-add" hidden>
   <label id="drop" class="drop">
     <input id="file" type="file" multiple accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf,.musicxml,.xml">
     <strong>Add a hymn page</strong>
     <span>Drop a photo or PDF here, or press to choose one. Two pages? Pick both pictures together.</span>
     <span class="quiet">JPG, PNG, PDF or MusicXML. Flat page, even light, whole staff in the picture. Pages go in file name order (page1, page2).</span>
   </label>
-  <div id="homeError" class="notice bad" role="alert" hidden></div>
-  <h2>Your scores</h2>
-  <ul id="scores" class="scores"></ul>
-  <p id="scoresNote" class="quiet">Loading…</p>
+  </div>
 </main>
 
 <main id="reading" class="page" hidden>
@@ -50,6 +66,7 @@
 <div id="score" hidden>
   <header class="top">
     <button id="back" type="button">Scores</button>
+    <span id="hymnNo" class="no num"></span>
     <input id="title" class="title" aria-label="Title" maxlength="200" autocomplete="off">
     <span id="saveState" class="save" role="status"></span>
     <button id="retry" type="button" hidden>Try again</button>
@@ -65,6 +82,7 @@
       <div id="half" class="seg" role="group" aria-label="Which half of your voice you sing"><button type="button" data-half="1"></button><button type="button" data-half="2"></button></div>
       <p id="halfNote" class="quiet"></p>
     </div>
+    <p id="cue" class="cue"></p>
     <div class="paper">
       <div id="strip" class="strip" tabindex="0" aria-label="Your music. Tap a note to go there.">
         <div id="film" class="film"><img id="filmImg" alt="The hymn page"><svg id="over" class="over" aria-hidden="true"></svg></div>
@@ -162,7 +180,11 @@
         <h2 id="formHead">How it is played</h2>
         <div class="field"><label for="introBars">Organ introduction, measures</label><input id="introBars" type="number" min="0" step="1"></div>
         <div class="field"><label for="verseCount">Stanzas</label><input id="verseCount" type="number" min="1" max="9" step="1"></div>
-        <p class="quiet">After the introduction it plays stanza and refrain once per stanza. The very last note is held longer.</p>
+        <p id="orderNote" class="quiet">After the introduction it plays stanza and refrain once per stanza. The very last note is held longer.</p>
+      </section>
+      <section id="checkBox" aria-labelledby="checkHead">
+        <h2 id="checkHead">For the choir</h2>
+        <label class="check"><input id="checked" type="checkbox"> I compared this with the paper. The choir may have it.</label>
       </section>
       <section id="warnBox" aria-labelledby="warnHead">
         <h2 id="warnHead">Check these</h2>

@@ -49,11 +49,45 @@ input[type=number] { width: 4.6rem; padding: .4rem .5rem; }
 .notice { padding: .8rem 1rem; border-radius: 6px; margin-bottom: 1rem; overflow-wrap: anywhere; }
 .bad { background: var(--badbg); color: var(--bad); }
 .page h2 { margin-top: 2rem; }
-.scores, .warnings { list-style: none; margin: 0; padding: 0; }
-.scores a { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem .25rem; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
-.scores a:hover span:first-child { text-decoration: underline; }
-.scores span:first-child { overflow-wrap: anywhere; font-weight: 600; }
-.scores span:last-child { color: var(--soft); white-space: nowrap; }
+.warnings { list-style: none; margin: 0; padding: 0; }
+.tabs { display: flex; flex-wrap: wrap; gap: .25rem 1.4rem; border-bottom: 1px solid var(--line); margin-bottom: 1.25rem; }
+.tabs a { color: var(--soft); text-decoration: none; padding: .7rem 0; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.tabs a:hover { color: var(--ink); }
+.tabs a[aria-current] { color: var(--ink); font-weight: 700; border-color: var(--accent); }
+.hymns { list-style: none; margin: 0; padding: 0; }
+.hymns a, .hymns .off { display: grid; grid-template-columns: 3.2rem minmax(0, 1fr); gap: .8rem; align-items: baseline; padding: .7rem .25rem; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+.hymns li:last-child > * { border-bottom: 0; }
+.hymns a:hover .name { text-decoration: underline; }
+.no { font: 700 1.35rem/1.2 Georgia, serif; color: var(--accent); text-align: right; white-space: nowrap; }
+.hymns .off .no { color: var(--soft); }
+.what { display: grid; gap: .1rem; }
+.name { font-weight: 600; overflow-wrap: anywhere; }
+.what small, .cell small { color: var(--soft); font-size: .88rem; }
+.what small.warn, .cell small.warn { color: var(--bad); }
+.service { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.2rem; margin-bottom: 1.1rem; }
+.page .service h2 { margin: 0 0 .7rem; font-size: 1.4rem; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; }
+.service h3 { margin: .9rem 0 0; font-size: .95rem; color: var(--soft); font-weight: 600; }
+.monthly { background: transparent; }
+.page .monthly h2 { font-size: 1.15rem; margin-bottom: .2rem; }
+.tag { font: 600 .85rem/1 system-ui, "Segoe UI", sans-serif; background: var(--accent); color: var(--on-accent); border-radius: 4px; padding: .35rem .55rem; }
+.past summary { cursor: pointer; min-height: 44px; padding: .6rem 0; }
+.find span { display: block; margin-bottom: .3rem; }
+.find input { width: 100%; }
+.find input, .cell input, .lineuphead input { min-height: 44px; border: 1px solid var(--edge); border-radius: 6px; background: var(--card); padding: .4rem .7rem; }
+#hymnCount { margin: .7rem 0 .2rem; }
+.lineuphead { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.2rem; margin-bottom: .8rem; }
+.monthlyboxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1.2rem; }
+.monthlyboxes label > span { display: block; margin-bottom: .2rem; }
+.gridwrap { overflow-x: auto; margin-bottom: 1rem; }
+.line { display: grid; grid-template-columns: 4.5rem repeat(6, minmax(7rem, 1fr)); gap: .5rem; padding: .5rem 0; border-top: 1px solid var(--line); align-items: start; min-width: 760px; }
+.line.head { border: 0; color: var(--soft); padding-bottom: 0; }
+.line strong { padding-top: .6rem; }
+.cell { display: grid; gap: .15rem; }
+.cell input { width: 100%; min-width: 0; }
+.cell input[aria-invalid=true] { border-color: var(--bad); }
+.page:has(#tab-lineup:not([hidden])) { max-width: 1120px; }
+#hymnNo:empty { display: none; }
+@media (max-width: 760px) { .service { padding: .8rem; } .page { padding-top: 1.4rem; } .page h1 { margin-bottom: .6rem; } }
 .stage { font-size: 1.25rem; }
 
 #score { min-height: 100dvh; display: flex; flex-direction: column; }
@@ -231,3 +265,5 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
   .tool { flex: 1 1 100%; } .tool.organ input { width: 100%; } .tool .seg button { flex: 1; padding-inline: .3rem; }
   .cardrow button { padding-inline: .4rem; }
 }
+
+.cue { margin: 0; min-height: 1.45em; font-weight: 600; }

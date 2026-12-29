@@ -39,11 +39,12 @@ export class Shelf {
   }
   async get(path) {
     if (path === '/scores') return this.list;
+    if (path === '/lineups') return this.lineups ||= await this.json('lineups.bin').catch(() => ({}));
     const id = path.split('/').pop();
     if (!/^[0-9a-f]{12}$/.test(id)) throw new Error('That link is not right.');
     const score = await this.json(`${id}.bin`);
     if (score.image) {
-      if (!this.pictures.has(id)) this.pictures.set(id, URL.createObjectURL(new Blob([await this.open(`${id}.pic`)], { type: 'image/jpeg' })));
+      if (!this.pictures.has(id)) this.pictures.set(id, URL.createObjectURL(new Blob([await this.open(`${id}.pic`)], { type: score.image.type || 'image/jpeg' })));
       score.image.url = this.pictures.get(id);
     }
     return score;

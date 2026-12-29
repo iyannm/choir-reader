@@ -1,4 +1,4 @@
-import { BUSES, PARTS, Clock, clamp, effectiveGains, encodeWav, entryBeat, legsOf, partEvents, scoreEnd } from './logic.js';
+import { BUSES, PARTS, Clock, clamp, effectiveGains, encodeWav, entryBeat, legsOf, partEvents, scoreEnd, sungIn } from './logic.js';
 import { LONGEST_RELEASE, loadNotes, makeChannel, makeKit, startNote } from './sound.js';
 
 const LOOKAHEAD = 0.15, TICK_MS = 30, BREATH = 0.045, MASTER = 0.2;
@@ -40,7 +40,7 @@ export class Player {
     this.once = false;          // sing one stanza instead of all
     this.legs = [];
     this.leg = 0;
-    this.events = [];
+    this.stanzas = new Map();
     this.active = [];
     this.fading = [];
     this.total = 0;
@@ -72,16 +72,31 @@ export class Player {
   setScore(score) {
     this.score = score;
     this.total = scoreEnd(score);
-    this.events = PARTS.flatMap(v => partEvents(score, v).map(e => ({ ...e, voice: e.bus })));
+    this.stanzas = new Map();
     this.#route();
     this.#load();
     this.active = this.active.filter(a => {
-      const e = this.events.find(x => x.id === a.event.id && x.voice === a.event.voice && x.midi === a.event.midi);
+      const e = this.#events().find(x => x.id === a.event.id && x.voice === a.event.voice && x.midi === a.event.midi);
       if (e) { a.event = e; return true; }
       a.pipe.kill();
       return false;
     });
   }
+
+  /** The score as a stanza sings it, and what sounds then. Stanzas that are sung alike share one entry. */
+  #stanza(verse) {
+    if (!this.stanzas.has(verse)) {
+      const plain = !this.score.ways?.some(w => w.verse === verse), key = plain ? 0 : verse;
+      if (!this.stanzas.has(key)) {
+        const score = plain ? this.score : sungIn(this.score, verse);
+        this.stanzas.set(key, { score, events: PARTS.flatMap(v => partEvents(score, v).map(e => ({ ...e, voice: e.bus }))) });
+      }
+      this.stanzas.set(verse, this.stanzas.get(key));
+    }
+    return this.stanzas.get(verse);
+  }
+  sungNow() { return this.#stanza(this.verse).score; }
+  #events(verse = this.legs[this.leg]?.verse || 1) { return this.#stanza(verse).events; }
 
   setMix() {
     if (!this.ctx) return;
@@ -101,7 +116,8 @@ export class Player {
 
   /** Recorded notes this hymn needs, for the voices and for the organ. */
   #load(patience) {
-    const midis = organ => this.events.filter(e => (e.voice === 'O') === organ).map(e => e.midi);
+    const all = [...new Set(this.legs.map(l => this.#events(l.verse)))].flat();
+    const midis = organ => all.filter(e => (e.voice === 'O') === organ).map(e => e.midi);
     return Promise.all([loadNotes(this.sound, midis(false), patience), loadNotes('organ', midis(true), patience)]);
   }
 
@@ -236,7 +252,7 @@ export class Player {
 
   // Notes already sounding at a seek or loop point must be heard from there.
   #startHeld(beat, t) {
-    for (const e of this.events) if (e.start < beat && e.end > beat + 0.05) this.#on(e, t);
+    for (const e of this.#events()) if (e.start < beat && e.end > beat + 0.05) this.#on(e, t);
   }
 
   #release(a, t) {
@@ -250,7 +266,7 @@ export class Player {
     for (let guard = 0; guard < 20; guard++) {
       const leg = this.legs[this.leg], to = Math.min(this.clock.beatAt(now + LOOKAHEAD), leg.b);
       if (to > this.sched) {
-        for (const e of this.events) if (e.start >= this.sched - 1e-6 && e.start < to - 1e-6) this.#on(e, this.clock.timeOf(e.start));
+        for (const e of this.#events()) if (e.start >= this.sched - 1e-6 && e.start < to - 1e-6) this.#on(e, this.clock.timeOf(e.start));
         this.sched = to;
       }
       this.active = this.active.filter(a => {
@@ -291,15 +307,17 @@ export async function renderWav(score, { tempo, gains, countIn, sound = 'organ',
   master.connect(ctx.destination);
   const t0 = countIn ? countInClicks(ctx, master, score, tempo, 0.1, []) : 0.1;
   const jobs = [], used = BUSES.filter(v => gains[v] ?? gains[v[0]]);
-  await Promise.all(used.map(v => loadNotes(v === 'O' ? 'organ' : sound, partEvents(score, v[0]).filter(e => e.bus === v).map(e => e.midi), 30)));
+  const stanzas = new Map(legs.map(l => [l.verse, sungIn(score, l.verse)]));
+  const eventsOf = (v, verse) => partEvents(stanzas.get(verse), v[0]).filter(e => e.bus === v);
+  await Promise.all(used.map(v => loadNotes(v === 'O' ? 'organ' : sound, [...stanzas.keys()].flatMap(k => eventsOf(v, k)).map(e => e.midi), 30)));
   for (const v of used) {
-    const events = partEvents(score, v[0]).filter(e => e.bus === v);
-    if (!events.length) continue;
+    const sings = new Map([...stanzas.keys()].map(k => [k, eventsOf(v, k)]));
+    if (![...sings.values()].some(l => l.length)) continue;
     const channel = makeChannel(kit, v[0], master);
     channel.gain.gain.value = gains[v] ?? gains[v[0]];
     let from = 0;
     for (const l of legs) {
-      for (const e of events) {
+      for (const e of sings.get(l.verse)) {
         if (e.start < l.a - 1e-6 || e.start >= l.b - 1e-6) continue;
         const at = t0 + (from + e.start - l.a) * spb;
         const end = Math.min(e.end, l.b), held = l.hold && e.end > l.b - 0.01 ? l.hold : 0;
