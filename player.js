@@ -1,45 +1,7 @@
-import { VOICES, Clock, clamp, effectiveGains, encodeWav, mergeTies, scoreEnd, entryBeat } from './logic.js';
+import { PARTS, Clock, clamp, effectiveGains, encodeWav, entryBeat, legsOf, partEvents, scoreEnd } from './logic.js';
+import { makeChannel, makeKit, releaseOf, startNote } from './sound.js';
 
-const LOOKAHEAD = 0.15, TICK_MS = 30;
-const ATTACK = 0.035, RELEASE = 0.08, BREATH = 0.045;
-const PEAK = 0.7, MASTER = 0.2;
-// Principal plus octave stops: strong even partials give the pipe-organ colour.
-const PARTIALS = [0, 1, 0.55, 0.3, 0.24, 0.07, 0.1, 0.03, 0.09];
-
-const makeWave = ctx => ctx.createPeriodicWave(new Float32Array(PARTIALS.length), Float32Array.from(PARTIALS));
-
-function startPipe(ctx, wave, dest, midi, t) {
-  const env = ctx.createGain(), gate = ctx.createGain();
-  env.gain.value = 0;
-  env.gain.setValueAtTime(0, t);
-  env.gain.linearRampToValueAtTime(PEAK, t + ATTACK);
-  const oscs = [[0, 1], [5, 0.35]].map(([cents, level]) => {
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.setPeriodicWave(wave);
-    o.frequency.value = 440 * 2 ** ((midi - 69) / 12);
-    o.detune.value = cents;
-    g.gain.value = level;
-    o.connect(g).connect(env);
-    o.start(t);
-    return o;
-  });
-  env.connect(gate).connect(dest);
-  oscs[0].onended = () => gate.disconnect();
-  return {
-    off(at) {
-      const o = Math.max(at, t + ATTACK + 0.005, ctx.currentTime + 0.003);
-      env.gain.setValueAtTime(PEAK, o);
-      env.gain.linearRampToValueAtTime(0, o + RELEASE);
-      oscs.forEach(x => x.stop(o + RELEASE + 0.02));
-      this.done = o + RELEASE + 0.02;
-    },
-    // Separate gate, so an instant stop never fights the envelope and never clicks.
-    kill() {
-      gate.gain.setTargetAtTime(0, ctx.currentTime, 0.015);
-      oscs.forEach(x => x.stop(ctx.currentTime + 0.12));
-    },
-  };
-}
+const LOOKAHEAD = 0.15, TICK_MS = 30, BREATH = 0.045, MASTER = 0.2;
 
 function click(ctx, dest, t, strong) {
   const o = ctx.createOscillator(), g = ctx.createGain();
@@ -72,7 +34,12 @@ export class Player {
     this.countIn = false;
     this.loop = { on: false, a: 0, b: 0 };
     this.mix = { practice: null };
-    for (const v of VOICES) this.mix[v] = { volume: 0.8, mute: false, solo: false };
+    for (const v of PARTS) this.mix[v] = { volume: v === 'O' ? 0.4 : 0.8, mute: false, solo: false };
+    this.sound = 'organ';
+    this.skipIntro = false;
+    this.once = false;          // sing one stanza instead of all
+    this.legs = [];
+    this.leg = 0;
     this.events = [];
     this.active = [];
     this.fading = [];
@@ -84,7 +51,7 @@ export class Player {
       // iPhones mute web sound when the side switch is on silent, unless told this is playback.
       if (navigator.audioSession) navigator.audioSession.type = 'playback';
       const ctx = this.ctx = new AudioContext();
-      this.wave = makeWave(ctx);
+      this.kit = makeKit(ctx);
       const limiter = ctx.createDynamicsCompressor();
       limiter.threshold.value = -8;
       limiter.ratio.value = 8;
@@ -93,11 +60,11 @@ export class Player {
       this.master.connect(limiter).connect(ctx.destination);
       const gains = effectiveGains(this.mix);
       this.bus = {};
-      for (const v of VOICES) {
-        this.bus[v] = ctx.createGain();
-        this.bus[v].gain.value = gains[v];
-        this.bus[v].connect(this.master);
+      for (const v of PARTS) {
+        this.bus[v] = makeChannel(this.kit, v, this.master);
+        this.bus[v].gain.gain.value = gains[v];
       }
+      this.solo = makeChannel(this.kit, 'S', this.master);   // for hearing one note
     }
     if (this.ctx.state !== 'running') await this.ctx.resume();
   }
@@ -105,7 +72,8 @@ export class Player {
   setScore(score) {
     this.score = score;
     this.total = scoreEnd(score);
-    this.events = VOICES.flatMap(v => mergeTies(score.voices[v]).map(e => ({ ...e, voice: v })));
+    this.events = PARTS.flatMap(v => partEvents(score, v).map(e => ({ ...e, voice: v })));
+    this.#route();
     this.active = this.active.filter(a => {
       const e = this.events.find(x => x.id === a.event.id && x.voice === a.event.voice && x.midi === a.event.midi);
       if (e) { a.event = e; return true; }
@@ -117,7 +85,7 @@ export class Player {
   setMix() {
     if (!this.ctx) return;
     const gains = effectiveGains(this.mix);
-    for (const v of VOICES) this.bus[v].gain.setTargetAtTime(gains[v], this.ctx.currentTime, 0.02);
+    for (const v of PARTS) this.bus[v].gain.gain.setTargetAtTime(gains[v], this.ctx.currentTime, 0.02);
   }
 
   setTempo(bpm) {
@@ -125,8 +93,32 @@ export class Player {
     if (this.playing) this.clock.setTempo(this.ctx.currentTime, this.tempo);
   }
 
+  setSound(sound) {
+    this.sound = sound;
+    if (this.playing) this.seek(this.position());
+  }
+
+  /** Is anything heard before the choir comes in? If not, nobody should wait for it. */
+  get introHeard() { return !this.skipIntro && effectiveGains(this.mix).O > 0; }
+  get home() { return this.introHeard ? 0 : entryBeat(this.score); }
+  get verses() { return this.once ? 1 : this.score?.verses || 1; }
+  get verse() { return this.playing ? this.clock.verse(this.ctx.currentTime) : this.legs[this.leg]?.verse || 1; }
+
+  /** Work out the legs again, staying in the same stanza at the beat that is queued next. */
+  #route(verse = this.legs[this.leg]?.verse || 1, beat = this.playing ? this.sched : this.at) {
+    if (!this.score) return;
+    const { on, a, b } = this.loop;
+    this.legs = on ? [{ a, b, hold: 0, verse, again: true }] : legsOf(this.score, { verses: this.verses });
+    const inside = l => beat >= l.a - 0.001 && beat < l.b - 0.001;
+    let i = this.legs.findIndex(l => l.verse === verse && inside(l));
+    if (i < 0) i = this.legs.findIndex(inside);
+    this.leg = i < 0 ? this.legs.length - 1 : i;
+  }
+  setOnce(on) { this.once = on; this.#route(); this.onState(); }
+
   setLoop(on, a, b) {
     this.loop = { on, a, b };
+    this.#route();
     if (!on || !this.playing) return;
     const p = this.position();
     // The audio may already be queued past the new end, so compare the queued beat too.
@@ -138,16 +130,18 @@ export class Player {
     return clamp(this.clock.pos(this.ctx.currentTime - (this.ctx.outputLatency || 0)), 0, this.total);
   }
 
-  get countingIn() { return this.playing && this.ctx.currentTime < this.musicStart; }
+  get countingIn() { return this.playing && this.counted && this.ctx.currentTime < this.musicStart; }
 
   async play() {
     if (this.playing || this.starting || !this.score) return;
     this.starting = true;
     try { await this.#ready(); } finally { this.starting = false; }
     if (this.loop.on && (this.at < this.loop.a || this.at >= this.loop.b)) this.at = this.loop.a;
-    if (this.at >= this.total - 0.01) this.at = entryBeat(this.score);
+    if (this.at >= this.total - 0.01) this.#rewind();
+    this.#route();
     this.playing = true;
     let t = this.ctx.currentTime + 0.06;
+    this.counted = this.countIn;
     if (this.countIn) t = countInClicks(this.ctx, this.master, this.score, this.tempo, t, this.fading);
     this.#begin(this.at, t);
     this.timer = setInterval(() => this.#tick(), TICK_MS);
@@ -162,15 +156,26 @@ export class Player {
   }
 
   stop() {
-    this.at = this.loop.on ? this.loop.a : entryBeat(this.score);
     this.#halt();
+    this.#rewind();
+    this.onState();
+  }
+
+  #rewind() {
+    this.leg = 0;
+    this.at = this.loop.on ? this.loop.a : this.home;
+    this.playing = false;
+    this.#route(1, this.at);
   }
 
   toggle() { this.playing ? this.pause() : this.play(); }
 
   seek(beat) {
+    const verse = this.verse;
     this.at = clamp(beat, 0, this.total);
+    this.#route(verse, this.at);
     if (this.playing) {
+      this.counted = false;
       this.#silence();
       this.#begin(this.at, this.ctx.currentTime + 0.04);
       this.#tick();
@@ -182,13 +187,14 @@ export class Player {
     await this.#ready();
     this.preview?.kill();
     const t = this.ctx.currentTime + 0.01;
-    this.preview = startPipe(this.ctx, this.wave, this.master, midi, t);
+    this.preview = startNote(this.kit, this.solo, this.sound, midi, t);
     this.preview.off(t + length);
   }
 
   #begin(beat, t) {
     this.musicStart = t;
     this.clock = new Clock(t, beat, this.tempo);
+    this.clock.last.verse = this.legs[this.leg].verse;
     this.sched = beat;
     this.#startHeld(beat, t);
   }
@@ -208,7 +214,7 @@ export class Player {
   }
 
   #on(event, t) {
-    const pipe = startPipe(this.ctx, this.wave, this.bus[event.voice], event.midi, Math.max(t, this.ctx.currentTime + 0.002));
+    const pipe = startNote(this.kit, this.bus[event.voice], this.sound, event.midi, Math.max(t, this.ctx.currentTime + 0.002));
     this.active.push({ event, pipe });
   }
 
@@ -226,50 +232,64 @@ export class Player {
     const now = this.ctx.currentTime;
     this.fading = this.fading.filter(f => !f.done || f.done > now);
     for (let guard = 0; guard < 20; guard++) {
-      const looping = this.loop.on && this.sched < this.loop.b;
-      const stopAt = looping ? this.loop.b : this.total;
-      const to = Math.min(this.clock.beatAt(now + LOOKAHEAD), stopAt);
+      const leg = this.legs[this.leg], to = Math.min(this.clock.beatAt(now + LOOKAHEAD), leg.b);
       if (to > this.sched) {
-        for (const e of this.events) if (e.start >= this.sched && e.start < to) this.#on(e, this.clock.timeOf(e.start));
+        for (const e of this.events) if (e.start >= this.sched - 1e-6 && e.start < to - 1e-6) this.#on(e, this.clock.timeOf(e.start));
         this.sched = to;
       }
       this.active = this.active.filter(a => {
-        if (a.event.end > to) return true;
+        const held = leg.hold && a.event.end > leg.b - 0.01;   // released after the hold, below
+        if (a.event.end > to || held) return true;
         this.#release(a, this.clock.timeOf(a.event.end) - breath(a.event, this.clock.rate));
         return false;
       });
-      if (to < stopAt) return;
-      const t = this.clock.timeOf(stopAt);
-      if (!looping) {
-        if (now >= t + RELEASE) { this.at = entryBeat(this.score); this.#halt(); }
+      if (to < leg.b) return;
+      const next = leg.again ? this.leg : this.leg + 1, t = this.clock.timeOf(leg.b) + leg.hold / this.clock.rate;
+      if (next >= this.legs.length) {
+        for (const a of this.active) this.#release(a, t);
+        this.active = [];
+        if (now >= t + releaseOf(this.sound)) { this.#halt(); this.#rewind(); this.onState(); }
         return;
       }
       for (const a of this.active) this.#release(a, t - 0.03);
       this.active = [];
-      this.clock.jump(this.loop.b, this.loop.a);
-      this.sched = this.loop.a;
-      this.#startHeld(this.loop.a, t);
+      const to2 = this.legs[next];
+      this.clock.jump(leg.b, to2.a, leg.hold, to2.verse);
+      this.leg = next;
+      this.sched = to2.a;
+      this.#startHeld(to2.a, t);
     }
   }
 }
 
-/** Renders a practice track in the browser. gains: {S,A,T,B}. */
-export async function renderWav(score, { tempo, gains, countIn }) {
+/** Renders a practice track in the browser. gains: {S,A,T,B,O}, leave a part out to silence it. */
+export async function renderWav(score, { tempo, gains, countIn, sound = 'organ', skipIntro = false, verses }) {
   const RATE = 32000, spb = 60 / tempo;
   const bar = countIn ? (score.beats || 4) * 4 / (score.beatType || 4) * spb : 0;
-  const ctx = new OfflineAudioContext(1, Math.ceil((0.1 + bar + (scoreEnd(score) - entryBeat(score)) * spb + 0.6) * RATE), RATE);
-  const wave = makeWave(ctx), master = ctx.createGain();
+  // Without the organ the introduction is silent, so leave it out.
+  const legs = legsOf(score, { skipIntro: skipIntro || !gains.O, verses });
+  const beats = legs.reduce((sum, l) => sum + l.b - l.a + l.hold, 0);
+  const ctx = new OfflineAudioContext(1, Math.ceil((0.1 + bar + beats * spb + 0.8) * RATE), RATE);
+  const kit = makeKit(ctx), master = ctx.createGain();
   master.gain.value = MASTER;
   master.connect(ctx.destination);
-  const t0 = (countIn ? countInClicks(ctx, master, score, tempo, 0.1, []) : 0.1) - entryBeat(score) * spb;
+  const t0 = countIn ? countInClicks(ctx, master, score, tempo, 0.1, []) : 0.1;
   const jobs = [];
-  for (const v of VOICES) {
+  for (const v of PARTS) {
     if (!gains[v]) continue;
-    const bus = ctx.createGain();
-    bus.gain.value = gains[v];
-    bus.connect(master);
-    for (const e of mergeTies(score.voices[v])) jobs.push({ at: t0 + e.start * spb, add: () =>
-      startPipe(ctx, wave, bus, e.midi, t0 + e.start * spb).off(t0 + e.end * spb - breath(e, 1 / spb)) });
+    const channel = makeChannel(kit, v, master);
+    channel.gain.gain.value = gains[v];
+    const events = partEvents(score, v);
+    let from = 0;
+    for (const l of legs) {
+      for (const e of events) {
+        if (e.start < l.a - 1e-6 || e.start >= l.b - 1e-6) continue;
+        const at = t0 + (from + e.start - l.a) * spb;
+        const end = Math.min(e.end, l.b), held = l.hold && e.end > l.b - 0.01 ? l.hold : 0;
+        jobs.push({ at, add: () => startNote(kit, channel, sound, e.midi, at).off(at + (end - e.start + held) * spb - breath(e, 1 / spb)) });
+      }
+      from += l.b - l.a + l.hold;
+    }
   }
   // Notes waiting to sound still cost time, so add them a few seconds ahead. Browsers without suspend get all at once.
   const CHUNK = 4, groups = new Map();

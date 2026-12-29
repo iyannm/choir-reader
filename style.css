@@ -111,7 +111,7 @@ figure { margin: 0 0 .5rem; }
 .controls { display: grid; gap: .3rem; }
 .options { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; }
 .tempo { display: flex; align-items: center; gap: .5rem; }
-.mixer { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; }
+.mixer { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .8rem; }
 .strip { display: grid; grid-template-columns: auto 1fr; gap: 0 .6rem; align-items: center; }
 .badge { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: var(--on-voice); }
 .strip .seg { grid-column: 1 / -1; }
@@ -125,6 +125,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
 .exrow { display: flex; align-items: center; gap: .6rem; padding: .6rem 0; border-top: 1px solid var(--line); }
 .exrow > span:nth-child(2) { width: 5.5rem; font-weight: 600; flex: none; }
 .exrow .row { flex: 1; }
+.badge.O { background: var(--soft); color: var(--paper); }
 .badge.all { background: var(--ink); color: var(--paper); }
 
 @media (max-width: 1000px) {
@@ -179,6 +180,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
 .dot.own.now:not(.named) circle { fill-opacity: .55; }
 
 .tools { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; align-items: end; }
+.tool.organ input { width: 170px; min-height: 44px; }
 .tool > span { display: block; font-size: .85rem; color: var(--soft); margin-bottom: .2rem; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.2rem; display: grid; gap: .6rem 1.6rem; grid-template-columns: auto 170px minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
 .big { min-width: 6.5rem; text-align: center; color: var(--me); }
@@ -221,6 +223,6 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
   .ising button { flex-direction: column; gap: 0; }
   .ising span { font-size: .8rem; }
   .paper { margin-inline: -.5rem; border-radius: 0; border-inline: 0; }
-  .tool { flex: 1 1 100%; } .tool .seg button { flex: 1; padding-inline: .3rem; }
+  .tool { flex: 1 1 100%; } .tool.organ input { width: 100%; } .tool .seg button { flex: 1; padding-inline: .3rem; }
   .cardrow button { padding-inline: .4rem; }
 }

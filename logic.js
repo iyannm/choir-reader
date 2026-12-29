@@ -1,6 +1,7 @@
 // Pure score, timing and editing logic. No DOM and no audio here, so it can be tested in Node.
 
 export const VOICES = ['S', 'A', 'T', 'B'];
+export const PARTS = [...VOICES, 'O'];   // O is the organ
 export const VOICE_NAMES = { S: 'Soprano', A: 'Alto', T: 'Tenor', B: 'Bass' };
 const EPS = 0.02;
 
@@ -25,6 +26,7 @@ export function scoreEnd(score) {
   let end = 0;
   for (const m of score.measures) end = Math.max(end, m.start + m.length);
   for (const v of VOICES) for (const n of score.voices[v]) end = Math.max(end, noteEnd(n));
+  for (const n of score.organ || []) end = Math.max(end, noteEnd(n));
   return end;
 }
 
@@ -34,10 +36,13 @@ export function measureAt(score, beat) {
   return 0;
 }
 
-/** Start of the bar where the choir comes in. An organ introduction is silent here, so nobody should wait for it. */
+/** What a voice sings: its notes after the organ introduction. */
+export const sungNotes = (score, v) => score.intro > 0 ? score.voices[v].filter(n => n.start >= score.intro - EPS) : score.voices[v];
+
+/** Start of the bar where the choir comes in. */
 export function entryBeat(score) {
   if (!score) return 0;
-  const first = Math.min(...VOICES.map(v => score.voices[v][0]?.start ?? Infinity));
+  const first = Math.min(...VOICES.map(v => sungNotes(score, v)[0]?.start ?? Infinity));
   return Number.isFinite(first) ? score.measures[measureAt(score, first)].start : 0;
 }
 
@@ -46,6 +51,8 @@ export function normalizeScore(score) {
   for (const v of VOICES) (score.voices[v] ||= []).sort((a, b) => a.start - b.start);
   score.measures ||= [];
   score.warnings ||= [];
+  score.intro ||= 0;
+  score.verses ||= 1;
   if (!(score.tempo > 0)) score.tempo = 90;
   if (!score.measures.length) {
     const length = (score.beats || 4) * 4 / (score.beatType || 4);
@@ -69,11 +76,50 @@ export function mergeTies(notes) {
   return out;
 }
 
+/** Organ events: its printed notes, or the four voices when the page has no organ staff. */
+export function organEvents(score) {
+  const all = score.organ ? score.organ.map(n => ({ start: n.start, end: noteEnd(n), midi: n.midi }))
+    : VOICES.flatMap(v => mergeTies(score.voices[v]));
+  const last = new Map(), out = [];
+  for (const e of all.sort((a, b) => a.start - b.start || a.midi - b.midi || b.end - a.end)) {
+    const old = last.get(e.midi);
+    if (old && Math.abs(old.start - e.start) < EPS) continue;   // two voices on one key: it sounds once
+    if (old && old.end > e.start) old.end = e.start;
+    const n = { ...e, id: `o${out.length}` };
+    last.set(e.midi, n);
+    out.push(n);
+  }
+  return out;
+}
+
+export const partEvents = (score, part) => part === 'O' ? organEvents(score) : mergeTies(sungNotes(score, part));
+
+/** Extra beats on the very last note: half its length again, one beat at least. */
+export function lastHold(score) {
+  const end = scoreEnd(score), last = PARTS.flatMap(p => partEvents(score, p)).filter(e => e.end > end - EPS);
+  return last.length ? Math.max(1, Math.max(...last.map(e => e.end - e.start)) / 2) : 0;
+}
+
+/**
+ * The road through the song: introduction, then stanza and refrain once per stanza.
+ * Each leg plays from beat a to beat b, then holds its last notes for `hold` extra beats.
+ */
+export function legsOf(score, { skipIntro = false, verses = score.verses || 1 } = {}) {
+  const end = scoreEnd(score), entry = entryBeat(score), again = Math.max(score.intro || 0, entry), legs = [];
+  const holds = (score.holds || []).filter(h => h.beat > 0 && h.beat < end).sort((x, y) => x.beat - y.beat);
+  for (let verse = 1; verse <= verses; verse++) {
+    let a = verse === 1 && !skipIntro ? 0 : again;
+    for (const h of holds) if (h.beat > a) { legs.push({ a, b: h.beat, hold: h.extra, verse }); a = h.beat; }
+    legs.push({ a, b: end, hold: verse === verses ? lastHold(score) : 0, verse });
+  }
+  return legs;
+}
+
 /** Final gain per voice from volume, mute, solo and practice mode. */
 export function effectiveGains(mix) {
-  const anySolo = VOICES.some(v => mix[v].solo);
+  const parts = PARTS.filter(v => mix[v]), anySolo = parts.some(v => mix[v].solo);
   const out = {};
-  for (const v of VOICES) {
+  for (const v of parts) {
     const m = mix[v];
     let g = m.mute || (anySolo && !m.solo) ? 0 : m.volume;
     if (mix.practice) g *= mix.practice === v ? 1 : 0.2;
@@ -96,26 +142,28 @@ export class Clock {
   /** Position heard at `now`. */
   pos(now) {
     const s = this.segs[this.#index(now)];
-    return s.b + Math.max(0, now - s.t) * this.rate;
+    return Math.min(s.end ?? Infinity, s.b + Math.max(0, now - s.t) * this.rate);
   }
+  verse(now) { return this.segs[this.#index(now)].verse || 1; }
   /** Beat in the newest segment; used for scheduling ahead. */
   beatAt(time) { return this.last.b + (time - this.last.t) * this.rate; }
   timeOf(beat) { return this.last.t + (beat - this.last.b) / this.rate; }
-  jump(from, to) {
-    const t = this.timeOf(from);
+  /** From beat `from` go on at beat `to`, after waiting `gap` beats. */
+  jump(from, to, gap = 0, verse = 1) {
+    const t = this.timeOf(from) + gap / this.rate;
     this.last.end = from;
-    this.segs.push({ t, b: to });
+    this.segs.push({ t, b: to, gap, verse });
     if (this.segs.length > 6) this.segs.shift();
   }
   setTempo(now, bpm) {
     const i = this.#index(now);
     const cur = this.segs[i];
-    const anchored = now < cur.t ? cur : { t: now, b: this.pos(now), end: cur.end };
+    const anchored = now < cur.t ? cur : { ...cur, t: now, b: this.pos(now) };
     this.rate = bpm / 60;
     const segs = [anchored];
     for (const s of this.segs.slice(i + 1)) {
       const p = segs[segs.length - 1];
-      segs.push({ ...s, t: p.t + (p.end - p.b) / this.rate });
+      segs.push({ ...s, t: p.t + (p.end - p.b + (s.gap || 0)) / this.rate });
     }
     this.segs = segs;
   }

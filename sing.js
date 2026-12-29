@@ -1,5 +1,6 @@
 // The singer's view: follow your own line on the page, with help for reading and blending.
-import { VOICES, VOICE_NAMES, noteEnd, clamp } from './logic.js';
+import { VOICES, VOICE_NAMES, noteEnd, clamp, entryBeat, sungNotes } from './logic.js';
+import { SOUNDS } from './sound.js';
 import * as T from './theory.js';
 
 const $ = id => document.getElementById(id);
@@ -24,6 +25,14 @@ export class Sing {
     this.view = keep.get('view', 'line');
     this.hear = 'me';
     this.speed = 1;
+    this.organ = clamp(+keep.get('organ', .4), 0, 1);
+    player.sound = SOUNDS[keep.get('sound', 'organ')] ? keep.get('sound', 'organ') : 'organ';
+    player.skipIntro = keep.get('intro', 'play') === 'skip';
+    $('sound').append(...Object.entries(SOUNDS).map(([k, name]) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: name });
+      b.dataset.sound = k;
+      return b;
+    }));
     this.quiz = null;
     $('iSing').append(...VOICES.map(v => {
       const b = document.createElement('button');
@@ -38,6 +47,23 @@ export class Sing {
     pick('names', 'names', v => { this.names = v; keep.set('names', v); this.paint(); });
     pick('lineView', 'view', v => { this.view = v; keep.set('view', v); this.fit(); this.follow(true); });
     pick('hear', 'hear', v => { this.hear = v; this.mix(); });
+    pick('sound', 'sound', v => {
+      keep.set('sound', v);
+      player.setSound(v);
+      press('sound', 'sound', v);
+      const n = this.current();
+      if (n && !player.playing) player.audition(n.midi, 1.2);
+    });
+    pick('intro', 'intro', v => {
+      keep.set('intro', v);
+      player.skipIntro = v === 'skip';
+      press('intro', 'intro', v);
+      if (!player.playing && player.position() < entryBeat(this.score)) player.stop();
+      else if (player.playing && v === 'skip' && player.position() < entryBeat(this.score)) player.seek(entryBeat(this.score));
+      this.follow(true);
+    });
+    pick('verses', 'verses', v => { player.setOnce(v === 'one'); press('verses', 'verses', v); });
+    $('organVol').oninput = e => { this.organ = +e.target.value; keep.set('organ', this.organ); this.mix(); };
     pick('speed', 'speed', v => { this.speed = +v; this.pace(); });
     $('myNote').onclick = () => { const n = this.current(); if (n) player.audition(n.midi, 1.8); };
     $('prevNote').onclick = () => this.step(-1);
@@ -66,6 +92,9 @@ export class Sing {
     $('filmImg').hidden = !score.image;
     if (score.image) $('filmImg').src = score.image.url; else this.engrave();
     this.unit = score.unit && this.systems ? score.unit : this.size.width / 110;
+    this.player.setOnce(false);
+    $('versesTool').hidden = !(score.verses > 1);
+    $('introTool').hidden = entryBeat(score) <= 0;
     $('pageTool').hidden = !this.systems || !score.image;
     $('lyricsNote').hidden = !!score.image;
     this.setVoice(this.voice);
@@ -98,7 +127,7 @@ export class Sing {
     this.unit = u;
   }
   spot(n) { return this.score.image ? (n.x == null ? null : n) : this.spots[n.id]; }
-  get line() { return this.score.voices[this.voice]; }
+  get line() { return sungNotes(this.score, this.voice); }
   current() {
     const p = this.player.position();
     return this.line.find(n => noteEnd(n) > p + .001) || this.line.at(-1);
@@ -121,6 +150,11 @@ export class Sing {
 
   mix() {
     press('hear', 'hear', this.hear);
+    press('sound', 'sound', this.player.sound);
+    press('intro', 'intro', this.player.skipIntro ? 'skip' : 'play');
+    press('verses', 'verses', this.player.once ? 'one' : 'all');
+    $('organVol').value = this.organ;
+    $('organVol').disabled = this.hear === 'only';   // "Just me" means no organ either
     const m = this.player.mix;
     m.practice = null;
     for (const v of VOICES) {
@@ -128,6 +162,7 @@ export class Sing {
       m[v].mute = m[v].solo = false;
       m[v].volume = { only: mine ? 1 : 0, me: mine ? 1 : .22, all: .8, without: mine ? 0 : .8 }[this.hear];
     }
+    Object.assign(m.O, { mute: this.hear === 'only', solo: false, volume: this.organ });
     this.player.setMix();
   }
   pace() {
@@ -143,7 +178,7 @@ export class Sing {
     over.setAttribute('viewBox', `0 0 ${this.size.width} ${this.size.height}`);
     this.dots = {};
     const mine = [], others = [];
-    for (const v of VOICES) for (const n of this.score.voices[v]) {
+    for (const v of VOICES) for (const n of sungNotes(this.score, v)) {
       const p = this.spot(n);
       if (!p) continue;
       const own = v === this.voice, text = own && this.names !== 'off' && !this.quiz;
@@ -193,7 +228,10 @@ export class Sing {
   xAt(beat) {
     const i = this.systemAt(beat), from = this.systems[i].start, to = this.systemEnd(i);
     const line = this.line.filter(n => n.start >= from - .001 && n.start < to - .001 && this.spot(n));
-    if (!line.length) return this.systems[i].x0;
+    if (!line.length) {   // the organ is alone, or this voice rests for the whole row
+      const { x0, x1 } = this.systems[i];
+      return x0 + (x1 - x0) * clamp((beat - from) / Math.max(.01, to - from), 0, 1);
+    }
     let a = line[0], b = null;
     for (const n of line) if (n.start <= beat + .001) a = n; else { b = n; break; }
     const x0 = this.spot(a).x, t0 = a.start;
@@ -224,7 +262,7 @@ export class Sing {
 
   update() {
     if (!this.score || $('sing').hidden) return;
-    const pos = this.player.position(), now = T.soundingAt(this.score, pos);
+    const pos = this.player.position(), now = pos < this.score.intro - .001 ? {} : T.soundingAt(this.score, pos);
     const key = VOICES.map(v => now[v]?.id).join() + this.voice + this.names;
     if (key !== this.drawn) {
       this.drawn = key;

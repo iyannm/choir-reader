@@ -75,6 +75,12 @@
         <button type="button" data-speed="0.6">Slow</button><button type="button" data-speed="0.8">Medium</button><button type="button" data-speed="1">Full</button></div></div>
       <div class="tool" id="pageTool"><span>Show</span><div id="lineView" class="seg">
         <button type="button" data-view="line">One line</button><button type="button" data-view="page">Whole page</button></div></div>
+      <div class="tool"><span>Voice sound</span><div id="sound" class="seg"></div></div>
+      <label class="tool organ"><span>Organ volume</span><input id="organVol" type="range" min="0" max="1" step="0.01"></label>
+      <div class="tool" id="versesTool"><span>Stanzas</span><div id="verses" class="seg">
+        <button type="button" data-verses="all">All</button><button type="button" data-verses="one">Just one</button></div></div>
+      <div class="tool" id="introTool"><span>Introduction</span><div id="intro" class="seg">
+        <button type="button" data-intro="play">Play it</button><button type="button" data-intro="skip">Skip</button></div></div>
       <button id="repeatLine" type="button" aria-pressed="false">Repeat this line</button>
     </div>
     <p id="lyricsNote" class="quiet" hidden>This score came without a photo, so the staff is drawn simply and has no words.</p>
@@ -146,6 +152,12 @@
         </fieldset>
         <div class="row"><button id="add" type="button">Add note</button><button id="undo" type="button">Undo</button><button id="redo" type="button">Redo</button></div>
       </section>
+      <section aria-labelledby="formHead">
+        <h2 id="formHead">How it is played</h2>
+        <div class="field"><label for="introBars">Organ introduction, measures</label><input id="introBars" type="number" min="0" step="1"></div>
+        <div class="field"><label for="verseCount">Stanzas</label><input id="verseCount" type="number" min="1" max="9" step="1"></div>
+        <p class="quiet">After the introduction it plays stanza and refrain once per stanza. The very last note is held longer.</p>
+      </section>
       <section id="warnBox" aria-labelledby="warnHead">
         <h2 id="warnHead">Check these</h2>
         <ul id="warnings" class="warnings"></ul>
@@ -181,6 +193,7 @@
   <div class="dialoghead"><h2 id="exportHead">Export</h2><button id="closeExport" type="button">Close</button></div>
   <p>WAV tracks play on any phone. They use the tempo set now: <span id="exportTempo" class="num"></span>.</p>
   <label class="check"><input id="wavCount" type="checkbox" checked> Start WAV tracks with a one-bar count-in</label>
+  <label class="check"><input id="wavOrgan" type="checkbox" checked> Add the organ, at the volume set now</label>
   <div id="exportRows"></div>
   <p id="exportMsg" class="msg" role="status"></p>
 </dialog>

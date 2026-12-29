@@ -1,5 +1,5 @@
 import * as L from './logic.js';
-import { VOICES, VOICE_NAMES, noteEnd, noteName, clamp } from './logic.js';
+import { PARTS, VOICES, VOICE_NAMES, noteEnd, noteName, clamp } from './logic.js';
 import { Player, renderWav } from './player.js';
 import { Roll } from './roll.js';
 import { Sing } from './sing.js';
@@ -228,7 +228,6 @@ function openScore(s) {
   document.title = `${score.title || 'Untitled'} - Choir Reader`;
   player.loop.on = $('loopOn').checked = false;
   player.setScore(score);
-  player.at = L.entryBeat(score);
   const count = score.measures.length;
   $('loopA').max = $('loopB').max = count;
   $('loopA').value = 1;
@@ -243,6 +242,8 @@ function openScore(s) {
   setView(score.image ? 'photo' : 'roll');
   sing.open(score);
   setMode('sing');
+  showForm();
+  player.stop();
   roll.setScore(score);
   $('roll').scrollLeft = 0;
   $('editMsg').textContent = '';
@@ -310,8 +311,10 @@ function draw() {
   $('seek').value = pos;
   if (mode === 'sing') sing.update();
   const m = L.measureAt(score, pos), unit = 4 / (score.beatType || 4);
+  const part = [player.verses > 1 && pos >= score.intro - 0.001 && `Stanza ${player.verse} of ${player.verses}`,
+    pos < L.entryBeat(score) - 0.001 ? 'Introduction' : score.refrain != null && pos >= score.refrain - 0.001 && 'Refrain'].filter(Boolean).join(', ');
   $('where').textContent = player.countingIn ? 'Count-in' :
-    `Measure ${m + 1} of ${score.measures.length}, beat ${Math.floor((pos - score.measures[m].start) / unit + 0.001) + 1}`;
+    `${part ? `${part}. ` : ''}Measure ${m + 1} of ${score.measures.length}, beat ${Math.floor((pos - score.measures[m].start) / unit + 0.001) + 1}`;
   if (score.image && mode === 'fix') drawMarks(pos, gains);
 }
 
@@ -507,6 +510,21 @@ $('title').onchange = e => {
   showSelection();
 };
 
+// How the hymn is played: how long the organ is alone, and how many stanzas.
+function showForm() {
+  const n = score.measures.findIndex(m => m.start >= score.intro - 0.001);
+  $('introBars').max = score.measures.length - 1;
+  $('introBars').value = Math.max(0, n);
+  $('verseCount').value = score.verses;
+}
+$('introBars').onchange = e => {
+  const n = clamp(Math.round(+e.target.value) || 0, 0, score.measures.length - 1);
+  score.intro = score.measures[n].start;
+  showForm();
+  changed();
+};
+$('verseCount').onchange = e => { score.verses = clamp(Math.round(+e.target.value) || 1, 1, 9); showForm(); changed(); };
+
 function showWarnings() {
   $('warnBox').hidden = !score.warnings.length;
   $('warnings').replaceChildren(...score.warnings.map(w => el('li', {}, el('button', {
@@ -558,27 +576,28 @@ function setLoop() {
 for (const id of ['loopOn', 'loopA', 'loopB']) $(id).onchange = setLoop;
 
 const strips = {};
-for (const v of VOICES) {
+const PART_NAMES = { ...VOICE_NAMES, O: 'Organ' };
+for (const v of PARTS) {
   const volume = el('input', { type: 'range', min: 0, max: 1, step: 0.01 });
-  volume.setAttribute('aria-label', `${VOICE_NAMES[v]} volume`);
+  volume.setAttribute('aria-label', `${PART_NAMES[v]} volume`);
   volume.oninput = () => { player.mix[v].volume = +volume.value; syncMix(); };
-  const button = (text, act) => el('button', { type: 'button', textContent: text, title: `${text}: ${VOICE_NAMES[v]}`, onclick: () => { act(); syncMix(); } });
+  const button = (text, act) => el('button', { type: 'button', textContent: text, title: `${text}: ${PART_NAMES[v]}`, onclick: () => { act(); syncMix(); } });
   const mute = button('Mute', () => { player.mix[v].mute = !player.mix[v].mute; });
   const solo = button('Solo', () => { player.mix[v].solo = !player.mix[v].solo; });
   const practice = button('Practice', () => {
     const on = player.mix.practice !== v;
     player.mix.practice = on ? v : null;
     // A leftover mute or solo would hide the voice being practised.
-    if (on) for (const o of VOICES) Object.assign(player.mix[o], { mute: false, solo: false });
+    if (on) for (const o of PARTS) Object.assign(player.mix[o], { mute: false, solo: false });
   });
-  for (const b of [mute, solo, practice]) b.setAttribute('aria-label', `${b.textContent} ${VOICE_NAMES[v]}`);
+  for (const b of [mute, solo, practice]) b.setAttribute('aria-label', `${b.textContent} ${PART_NAMES[v]}`);
   strips[v] = { volume, mute, solo, practice };
   $('mixer').append(el('div', { className: 'strip' },
-    el('span', { className: `badge ${v}`, textContent: v, title: VOICE_NAMES[v] }), volume,
-    el('div', { className: 'seg' }, mute, solo, practice)));
+    el('span', { className: `badge ${v}`, textContent: v, title: PART_NAMES[v] }), volume,
+    el('div', { className: 'seg' }, mute, solo, ...(v === 'O' ? [] : [practice]))));
 }
 function syncMix() {
-  for (const v of VOICES) {
+  for (const v of PARTS) {
     const m = player.mix[v], s = strips[v];
     s.volume.value = m.volume;
     s.mute.setAttribute('aria-pressed', m.mute);
@@ -592,6 +611,7 @@ function syncMix() {
 function resetMix() {
   player.mix.practice = null;
   for (const v of VOICES) Object.assign(player.mix[v], { volume: 0.8, mute: false, solo: false });
+  Object.assign(player.mix.O, { volume: sing.organ, mute: false, solo: false });
   syncMix();
 }
 $('resetMix').onclick = resetMix;
@@ -615,26 +635,28 @@ async function runExport(label, work) {
   finally { exporting = false; }
 }
 const wav = (label, gains) => runExport(label, async () =>
-  download(await renderWav(score, { tempo: player.tempo, gains, countIn: $('wavCount').checked }), fileName(label, 'wav')));
+  download(await renderWav(score, { tempo: player.tempo, gains, countIn: $('wavCount').checked,
+    sound: player.sound, skipIntro: player.skipIntro, verses: player.verses }), fileName(label, 'wav')));
 const serverFile = (kind, v, label) => runExport(label, async () => {
   if (!await saver.flush()) throw new Error('Your last changes are not saved yet, so the file would be old.');
   const res = await api(`/scores/${encodeURIComponent(score.id)}/export/${kind}/${v}`);
-  download(await res.blob(), fileName(v === 'all' ? 'Full choir' : VOICE_NAMES[v], kind === 'midi' ? 'mid' : 'musicxml'));
+  download(await res.blob(), fileName(v === 'all' ? 'Full choir' : PART_NAMES[v], kind === 'midi' ? 'mid' : 'musicxml'));
 });
 
-$('exportRows').append(...['all', ...VOICES].map(v => {
-  const name = v === 'all' ? 'Full choir' : VOICE_NAMES[v];
+const withOrgan = gains => ({ ...gains, O: $('wavOrgan').checked ? player.mix.O.volume : 0 });
+$('exportRows').append(...['all', ...PARTS].map(v => {
+  const name = v === 'all' ? 'Full choir' : PART_NAMES[v];
   const button = (text, act, off) => el('button', { type: 'button', textContent: text, onclick: act, disabled: !!off, title: off ? 'Not in the demo' : '' });
   const only = Object.fromEntries(VOICES.map(o => [o, o === v ? 1 : 0]));
   const loud = Object.fromEntries(VOICES.map(o => [o, o === v ? 1 : 0.2]));
-  const tracks = v === 'all' ? [button('WAV', () => wav(name, { S: 1, A: 1, T: 1, B: 1 }))] : [
+  const tracks = v === 'O' ? [button('WAV', () => wav(name, { O: 1 }))] : v === 'all' ? [button('WAV', () => wav(name, withOrgan({ S: 1, A: 1, T: 1, B: 1 })))] : [
     button('WAV alone', () => wav(`${name} alone`, only)),
-    button('WAV, others quiet', () => wav(`${name} loud`, loud)),
+    button('WAV, others quiet', () => wav(`${name} loud`, withOrgan(loud))),
   ];
   return el('div', { className: 'exrow' },
     el('span', { className: `badge ${v}`, textContent: v === 'all' ? '4' : v }), el('span', { textContent: name }),
     el('div', { className: 'row' }, ...tracks,
-      ...(phone ? [] : [button('MIDI', () => serverFile('midi', v, `${name} MIDI`), demo), button('MusicXML', () => serverFile('musicxml', v, `${name} MusicXML`), demo)])));
+      ...(phone ? [] : [button('MIDI', () => serverFile('midi', v, `${name} MIDI`), demo), ...(v === 'O' ? [] : [button('MusicXML', () => serverFile('musicxml', v, `${name} MusicXML`), demo)])])));
 }));
 $('openExport').onclick = () => { $('exportTempo').textContent = player.tempo; $('exportMsg').textContent = ''; $('export').showModal(); };
 $('closeExport').onclick = () => $('export').close();
