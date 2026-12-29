@@ -50,9 +50,9 @@ export function move(from, to, fifths) {
   return `Next: ${way} a ${JUMPS[n] || 'big jump'} to ${b.name}`;
 }
 
-const LENGTHS = [[.25, 'Sixteenth note'], [.5, 'Eighth note'], [.75, 'Dotted eighth note'], [1, 'Quarter note'], [1.5, 'Dotted quarter note'],
+const LENGTHS = [[.25, 'Sixteenth note'], [1 / 3, 'Triplet eighth note'], [2 / 3, 'Triplet quarter note'], [.5, 'Eighth note'], [.75, 'Dotted eighth note'], [1, 'Quarter note'], [1.5, 'Dotted quarter note'],
   [2, 'Half note'], [3, 'Dotted half note'], [4, 'Whole note'], [6, 'Dotted whole note']];
-const COUNT = { .25: 'a quarter of a beat', .5: 'half a beat', .75: 'three quarters of a beat', 1: '1 beat', 1.5: '1 and a half beats', 2.5: '2 and a half beats' };
+const COUNT = { .25: 'a quarter of a beat', .33: 'a third of a beat', .67: 'two thirds of a beat', .5: 'half a beat', .75: 'three quarters of a beat', 1: '1 beat', 1.5: '1 and a half beats', 2.5: '2 and a half beats' };
 export function lengthWords(dur, beatType = 4) {
   const name = LENGTHS.find(([d]) => Math.abs(d - dur) < .01)?.[1], beats = +(dur * beatType / 4).toFixed(2);
   return `${name ? name + ', ' : ''}${COUNT[beats] || `${beats} beats`}`;

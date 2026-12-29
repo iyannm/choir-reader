@@ -272,14 +272,14 @@ export class Sing {
 
   // ---------- Note card ----------
 
-  clef() { return this.score.clefs?.[this.voice] || ('SA'.includes(this.voice) ? 'G' : 'F'); }
+  clef(n) { return n?.clef || this.score.clefs?.[this.voice] || ('SA'.includes(this.voice) ? 'G' : 'F'); }
 
   card() {
     if (this.quiz) return;
     const n = this.current();
     $('card').hidden = !n;
     if (!n) return;
-    const { fifths, beatType } = this.score, s = T.spell(n.midi, fifths), at = T.place(n.midi, fifths, this.clef()), whole = T.sung(this.line, n);
+    const { fifths, beatType } = this.score, s = T.spell(n.midi, fifths), at = T.place(n.midi, fifths, this.clef(n)), whole = T.sung(this.line, n);
     $('noteName').textContent = s.name;
     $('noteSolfa').textContent = T.solfa(n.midi, fifths);
     $('notePlace').textContent = at.words;
@@ -287,14 +287,14 @@ export class Sing {
     $('noteLength').textContent = `${T.lengthWords(whole.dur, beatType)}${whole.dur > n.dur + .01 || n.tie ? ', tied. Hold it, do not sing it again.' : ''}`;
     $('noteMove').textContent = T.move(n, T.nextSung(this.line, n), fifths);
     $('noteBlend').replaceChildren(...T.blend(this.score, this.voice, n).map(t => Object.assign(document.createElement('li'), { textContent: t })));
-    this.ladder($('ladder'), at.pos, true);
+    this.ladder($('ladder'), at.pos, true, n);
   }
 
   /** Five lines with the note on them. With names on, each line and space shows its letter. */
-  ladder(box, pos, letters) {
+  ladder(box, pos, letters, n) {
     const low = Math.min(-2, pos - 1), high = Math.max(10, pos + 1), h = 9, y = p => (high - p) * h + 8;
     const g = svg('svg', { viewBox: `0 0 150 ${(high - low) * h + 16}`, role: 'img', 'aria-label': 'Where the note sits on the staff' });
-    const bottom = { G: 2, F: 4, C: 3 }[this.clef()];
+    const bottom = { G: 2, F: 4, C: 3 }[this.clef(n)];
     for (let p = 0; p <= 8; p += 2) g.append(svg('line', { x1: 34, x2: 146, y1: y(p), y2: y(p) }));
     for (let p = -2; p >= pos; p -= 2) g.append(svg('line', { x1: 78, x2: 112, y1: y(p), y2: y(p) }));
     for (let p = 10; p <= pos; p += 2) g.append(svg('line', { x1: 78, x2: 112, y1: y(p), y2: y(p) }));
@@ -347,7 +347,7 @@ export class Sing {
     q.done = false;
     $('quizAsk').textContent = `${q.asked} of 10. What letter is this note?`;
     $('quizSay').textContent = '';
-    this.ladder($('quizPic'), T.place(midi, fifths, this.clef()).pos, false);
+    this.ladder($('quizPic'), T.place(midi, fifths, this.clef(q.note)).pos, false, q.note);
     this.player.seek(q.note.start);
     this.follow(true);
     $('quiz').scrollIntoView({ block: 'nearest' });
@@ -356,7 +356,7 @@ export class Sing {
     const q = this.quiz;
     if (!q || q.done) return;
     q.done = true;
-    const { fifths } = this.score, s = T.spell(q.note.midi, fifths), at = T.place(q.note.midi, fifths, this.clef()), ok = letter === s.letter;
+    const { fifths } = this.score, s = T.spell(q.note.midi, fifths), at = T.place(q.note.midi, fifths, this.clef(q.note)), ok = letter === s.letter;
     if (ok) q.right++; else q.missed.push(`${s.name}, ${at.words.toLowerCase()}`);
     for (const b of $('answers').children) {
       b.disabled = true;
@@ -365,7 +365,7 @@ export class Sing {
     }
     const flat = s.sign ? ` In this song it is sung as ${s.name}.` : '';
     $('quizSay').textContent = `${ok ? 'Yes' : 'Not quite'}, it is ${s.letter}. ${at.words}. ${at.hint ? at.hint + '.' : ''}${flat}`;
-    this.ladder($('quizPic'), at.pos, true);
+    this.ladder($('quizPic'), at.pos, true, q.note);
     this.player.audition(q.note.midi, 1);
     $('quizNext').hidden = false;
     $('quizNext').focus({ preventScroll: true });

@@ -34,6 +34,13 @@ export function measureAt(score, beat) {
   return 0;
 }
 
+/** Start of the bar where the choir comes in. An organ introduction is silent here, so nobody should wait for it. */
+export function entryBeat(score) {
+  if (!score) return 0;
+  const first = Math.min(...VOICES.map(v => score.voices[v][0]?.start ?? Infinity));
+  return Number.isFinite(first) ? score.measures[measureAt(score, first)].start : 0;
+}
+
 export function normalizeScore(score) {
   score.voices ||= {};
   for (const v of VOICES) (score.voices[v] ||= []).sort((a, b) => a.start - b.start);

@@ -145,18 +145,20 @@ async function showHome() {
   } catch (e) { note.textContent = `Could not load your scores. ${e.message}`; }
 }
 
-async function upload(file) {
-  if (!file) return;
-  if (!/\.(jpe?g|png|pdf|musicxml|xml)$/i.test(file.name))
+async function upload(list) {
+  // Page order comes from the file names, so "page 2" lands before "page 10".
+  const files = [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  if (!files.length) return;
+  if (files.some(f => !/\.(jpe?g|png|pdf|musicxml|xml)$/i.test(f.name)))
     return showError($('homeError'), 'That file type will not work. Use a JPG, PNG, PDF or MusicXML file.');
   showError($('homeError'), '');
   showError($('readError'), '');
-  $('stage').textContent = 'Sending the file';
+  $('stage').textContent = files.length > 1 ? `Sending ${files.length} pages` : 'Sending the file';
   $('elapsed').textContent = '0:00';
   showPage('reading');
   const mine = route;
   const body = new FormData();
-  body.append('file', file);
+  for (const f of files) body.append('file', f);
   try {
     const { jobId } = await (await api('/read', { method: 'POST', body })).json();
     sessionStorage.setItem(`job-${jobId}`, Date.now());
@@ -195,13 +197,13 @@ async function watchJob(id, mine) {
   clearInterval(clock);
 }
 
-$('file').onchange = e => { upload(e.target.files[0]); e.target.value = ''; };
+$('file').onchange = e => { upload(e.target.files); e.target.value = ''; };
 $('readBack').onclick = () => { if (location.hash && location.hash !== '#/') location.hash = '#/'; else go(); };
 $('back').onclick = () => { if (demo) location.href = location.pathname; else location.hash = '#/'; };
 for (const type of ['dragover', 'dragleave', 'drop']) addEventListener(type, e => {
   e.preventDefault();
   $('drop').classList.toggle('over', type === 'dragover');
-  if (type === 'drop' && !$('home').hidden) upload(e.dataTransfer.files[0]);
+  if (type === 'drop' && !$('home').hidden) upload(e.dataTransfer.files);
 });
 addEventListener('hashchange', go);
 
@@ -226,7 +228,7 @@ function openScore(s) {
   document.title = `${score.title || 'Untitled'} - Choir Reader`;
   player.loop.on = $('loopOn').checked = false;
   player.setScore(score);
-  player.at = 0;
+  player.at = L.entryBeat(score);
   const count = score.measures.length;
   $('loopA').max = $('loopB').max = count;
   $('loopA').value = 1;
@@ -508,7 +510,7 @@ $('title').onchange = e => {
 function showWarnings() {
   $('warnBox').hidden = !score.warnings.length;
   $('warnings').replaceChildren(...score.warnings.map(w => el('li', {}, el('button', {
-    type: 'button', textContent: `Measure ${w.measure + 1}: ${w.message}`,
+    type: 'button', textContent: w.tempo ? w.message : `Measure ${w.measure + 1}: ${w.message}`,
     onclick: () => {
       const m = score.measures[clamp(w.measure, 0, score.measures.length - 1)];
       select(voice, null);

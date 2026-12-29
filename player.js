@@ -1,4 +1,4 @@
-import { VOICES, Clock, clamp, effectiveGains, encodeWav, mergeTies, scoreEnd } from './logic.js';
+import { VOICES, Clock, clamp, effectiveGains, encodeWav, mergeTies, scoreEnd, entryBeat } from './logic.js';
 
 const LOOKAHEAD = 0.15, TICK_MS = 30;
 const ATTACK = 0.035, RELEASE = 0.08, BREATH = 0.045;
@@ -145,7 +145,7 @@ export class Player {
     this.starting = true;
     try { await this.#ready(); } finally { this.starting = false; }
     if (this.loop.on && (this.at < this.loop.a || this.at >= this.loop.b)) this.at = this.loop.a;
-    if (this.at >= this.total - 0.01) this.at = 0;
+    if (this.at >= this.total - 0.01) this.at = entryBeat(this.score);
     this.playing = true;
     let t = this.ctx.currentTime + 0.06;
     if (this.countIn) t = countInClicks(this.ctx, this.master, this.score, this.tempo, t, this.fading);
@@ -162,7 +162,7 @@ export class Player {
   }
 
   stop() {
-    this.at = this.loop.on ? this.loop.a : 0;
+    this.at = this.loop.on ? this.loop.a : entryBeat(this.score);
     this.#halt();
   }
 
@@ -241,7 +241,7 @@ export class Player {
       if (to < stopAt) return;
       const t = this.clock.timeOf(stopAt);
       if (!looping) {
-        if (now >= t + RELEASE) { this.at = 0; this.#halt(); }
+        if (now >= t + RELEASE) { this.at = entryBeat(this.score); this.#halt(); }
         return;
       }
       for (const a of this.active) this.#release(a, t - 0.03);
@@ -257,11 +257,11 @@ export class Player {
 export async function renderWav(score, { tempo, gains, countIn }) {
   const RATE = 32000, spb = 60 / tempo;
   const bar = countIn ? (score.beats || 4) * 4 / (score.beatType || 4) * spb : 0;
-  const ctx = new OfflineAudioContext(1, Math.ceil((0.1 + bar + scoreEnd(score) * spb + 0.6) * RATE), RATE);
+  const ctx = new OfflineAudioContext(1, Math.ceil((0.1 + bar + (scoreEnd(score) - entryBeat(score)) * spb + 0.6) * RATE), RATE);
   const wave = makeWave(ctx), master = ctx.createGain();
   master.gain.value = MASTER;
   master.connect(ctx.destination);
-  const t0 = countIn ? countInClicks(ctx, master, score, tempo, 0.1, []) : 0.1;
+  const t0 = (countIn ? countInClicks(ctx, master, score, tempo, 0.1, []) : 0.1) - entryBeat(score) * spb;
   const jobs = [];
   for (const v of VOICES) {
     if (!gains[v]) continue;
