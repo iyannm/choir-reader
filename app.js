@@ -1,0 +1,689 @@
+import * as L from './logic.js';
+import { VOICES, VOICE_NAMES, noteEnd, noteName, clamp } from './logic.js';
+import { Player, renderWav } from './player.js';
+import { Roll } from './roll.js';
+import { Sing } from './sing.js';
+import { Shelf } from './shelf.js';
+
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+};
+const demo = new URLSearchParams(location.search).get('demo') === '1';
+const phone = document.documentElement.dataset.site === 'phone'; // published copy: read only, no server
+const readOnly = demo || phone;
+const shelf = phone ? new Shelf() : null;
+let mode = 'sing';
+
+let score = null, sel = null, voice = 'S', route = 0;
+const history = new L.History();
+const player = new Player(() => { syncTransport(); wake(); });
+const sing = new Sing(player);
+
+// ---------- Server ----------
+
+async function api(path, options) {
+  let res;
+  try { res = await fetch('/api' + path, options); }
+  catch { throw new Error('No answer from the Choir Reader server. Is it running?'); }
+  if (!res.ok) {
+    let text = '';
+    try { const d = (await res.json()).detail; text = typeof d === 'string' ? d : d?.[0]?.msg || ''; } catch { /* not JSON */ }
+    throw Object.assign(new Error(text || `The server said no (${res.status}).`), { status: res.status });
+  }
+  return res;
+}
+const getJson = async path => shelf ? shelf.get(path) : (await api(path)).json();
+
+// ---------- Saving ----------
+
+const saver = {
+  version: 0, saved: 0, timer: 0, running: null, error: '',
+  get dirty() { return this.version !== this.saved; },
+  reset() { clearTimeout(this.timer); this.version = this.saved = 0; this.error = ''; this.show(); },
+  touch() {
+    if (readOnly) return;
+    this.version++;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), 800);
+    this.show();
+  },
+  async flush() {
+    clearTimeout(this.timer);
+    if (readOnly) return true;
+    while (this.running) await this.running;
+    if (!this.dirty) return true;
+    this.running = this.put();
+    const ok = await this.running;
+    this.running = null;
+    return ok && this.dirty ? this.flush() : ok;
+  },
+  async put() {
+    const version = this.version, target = score;
+    this.error = '';
+    this.show(true);
+    try {
+      const res = await api(`/scores/${encodeURIComponent(target.id)}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(target),
+      });
+      const back = await res.json().catch(() => null);
+      this.saved = version;
+      if (score === target && !this.dirty && Array.isArray(back?.warnings)) { score.warnings = back.warnings; showWarnings(); draw(); }
+      return true;
+    } catch (e) {
+      this.error = e.message;
+      return false;
+    } finally { this.show(); }
+  },
+  show(busy) {
+    const s = $('saveState');
+    s.textContent = phone ? '' : demo ? 'Demo: changes are not saved' : busy ? 'Saving…' : this.error ? `Not saved. ${this.error}` : this.dirty ? 'Saving soon…' : 'Saved';
+    s.classList.toggle('failed', !!this.error && !busy);
+    $('retry').hidden = !this.error || !!busy;
+  },
+};
+$('retry').onclick = () => saver.flush();
+addEventListener('beforeunload', e => { if (saver.dirty) e.preventDefault(); });
+
+// ---------- Pages ----------
+
+function showPage(id) {
+  for (const p of ['lock', 'home', 'reading', 'score']) $(p).hidden = p !== id;
+  scrollTo(0, 0);
+}
+function showError(box, message) { box.textContent = message; box.hidden = !message; }
+
+async function go() {
+  const mine = ++route;
+  if (score) {
+    player.stop();
+    if (!await saver.flush() && !confirm('The last changes are not saved. Leave anyway?')) {
+      window.history.replaceState(null, '', `#/score/${encodeURIComponent(score.id)}`);
+      return;
+    }
+    if (mine !== route) return;
+    score = null;
+    saver.reset();
+  }
+  document.title = 'Choir Reader';
+  if (shelf && !await shelf.ready()) return showPage('lock');
+  if (demo) return openScore(await (await fetch('demo-score.json')).json());
+  const [, kind, raw] = location.hash.split('/');
+  const id = raw && decodeURIComponent(raw);
+  if (kind === 'job' && id) return watchJob(id, mine);
+  if (kind === 'score' && id) {
+    try {
+      const s = await getJson(`/scores/${encodeURIComponent(id)}`);
+      if (mine === route) openScore(s);
+    } catch (e) {
+      if (mine === route) { showHome(); showError($('homeError'), `Could not open that score. ${e.message}`); }
+    }
+    return;
+  }
+  showHome();
+}
+
+async function showHome() {
+  showPage('home');
+  showError($('homeError'), '');
+  const note = $('scoresNote');
+  note.hidden = false;
+  note.textContent = 'Loading…';
+  $('scores').replaceChildren();
+  try {
+    const list = await getJson('/scores');
+    $('scores').replaceChildren(...list.map(s => {
+      const raw = typeof s.created === 'number' && s.created < 1e12 ? s.created * 1000 : s.created;
+      const d = new Date(raw);
+      return el('li', {}, el('a', { href: `#/score/${encodeURIComponent(s.id)}` },
+        el('span', { textContent: s.title || 'Untitled' }), el('span', { textContent: isNaN(d) ? '' : d.toLocaleDateString() })));
+    }));
+    note.textContent = 'None yet. Add a page above.';
+    note.hidden = list.length > 0;
+  } catch (e) { note.textContent = `Could not load your scores. ${e.message}`; }
+}
+
+async function upload(file) {
+  if (!file) return;
+  if (!/\.(jpe?g|png|pdf|musicxml|xml)$/i.test(file.name))
+    return showError($('homeError'), 'That file type will not work. Use a JPG, PNG, PDF or MusicXML file.');
+  showError($('homeError'), '');
+  showError($('readError'), '');
+  $('stage').textContent = 'Sending the file';
+  $('elapsed').textContent = '0:00';
+  showPage('reading');
+  const mine = route;
+  const body = new FormData();
+  body.append('file', file);
+  try {
+    const { jobId } = await (await api('/read', { method: 'POST', body })).json();
+    sessionStorage.setItem(`job-${jobId}`, Date.now());
+    if (mine === route) location.hash = `#/job/${encodeURIComponent(jobId)}`;
+  } catch (e) {
+    if (mine !== route) return;
+    showHome();
+    showError($('homeError'), `The file was not sent. ${e.message}`);
+  }
+}
+
+async function watchJob(id, mine) {
+  showPage('reading');
+  showError($('readError'), '');
+  const began = Number(sessionStorage.getItem(`job-${id}`)) || Date.now();
+  const clock = setInterval(() => {
+    const s = Math.floor((Date.now() - began) / 1000);
+    $('elapsed').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }, 500);
+  const failed = message => { $('stage').textContent = 'Stopped'; showError($('readError'), message); };
+  while (mine === route) {
+    try {
+      const job = await getJson(`/jobs/${encodeURIComponent(id)}`);
+      if (mine !== route) break;
+      showError($('readError'), '');
+      if (job.status === 'done') { location.replace(`#/score/${encodeURIComponent(job.scoreId)}`); break; }
+      if (job.status === 'error') { failed(`The page could not be read. ${job.error || ''} Try a flatter, sharper photo.`); break; }
+      $('stage').textContent = job.stage || 'Working';
+    } catch (e) {
+      if (mine !== route) break;
+      if (e.status === 404) { failed('This reading job is gone. The server may have restarted. Add the page again.'); break; }
+      showError($('readError'), `${e.message} Still trying.`);
+    }
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  clearInterval(clock);
+}
+
+$('file').onchange = e => { upload(e.target.files[0]); e.target.value = ''; };
+$('readBack').onclick = () => { if (location.hash && location.hash !== '#/') location.hash = '#/'; else go(); };
+$('back').onclick = () => { if (demo) location.href = location.pathname; else location.hash = '#/'; };
+for (const type of ['dragover', 'dragleave', 'drop']) addEventListener(type, e => {
+  e.preventDefault();
+  $('drop').classList.toggle('over', type === 'dragover');
+  if (type === 'drop' && !$('home').hidden) upload(e.dataTransfer.files[0]);
+});
+addEventListener('hashchange', go);
+
+// ---------- Score page ----------
+
+const roll = new Roll({
+  scroller: $('roll'), spacer: $('spacer'), canvas: $('canvas'),
+  onPick: (v, id) => { select(v, id); listen(); },
+  onSeek: beat => { select(voice, null); player.seek(beat); },
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { roll.readColors(); draw(); });
+$('zoomIn').onclick = () => roll.zoom(1.25);
+$('zoomOut').onclick = () => roll.zoom(0.8);
+
+function openScore(s) {
+  score = L.normalizeScore(s);
+  history.clear();
+  sel = null;
+  voice = 'S';
+  saver.reset();
+  $('title').value = score.title || '';
+  document.title = `${score.title || 'Untitled'} - Choir Reader`;
+  player.loop.on = $('loopOn').checked = false;
+  player.setScore(score);
+  player.at = 0;
+  const count = score.measures.length;
+  $('loopA').max = $('loopB').max = count;
+  $('loopA').value = 1;
+  $('loopB').value = Math.min(4, count);
+  setTempo(score.tempo, false);
+  resetMix();
+  showPage('score');
+  const img = $('img');
+  img.removeAttribute('src');
+  if (score.image) img.src = score.image.url;
+  $('viewTabs').hidden = !score.image;
+  setView(score.image ? 'photo' : 'roll');
+  sing.open(score);
+  setMode('sing');
+  roll.setScore(score);
+  $('roll').scrollLeft = 0;
+  $('editMsg').textContent = '';
+  showSelection();
+  showWarnings();
+  syncTransport();
+  draw();
+}
+
+function setMode(next) {
+  mode = next;
+  $('sing').hidden = mode !== 'sing';
+  $('fix').hidden = mode !== 'fix';
+  $('controls').hidden = $('more').hidden = mode !== 'fix';
+  $('title').readOnly = mode !== 'fix';
+  for (const b of $('modeTabs').children) b.setAttribute('aria-pressed', b.dataset.mode === mode);
+  if (mode === 'sing') sing.show();
+  else {
+    sing.endQuiz();
+    sing.repeatOff();
+    $('loopOn').checked = false;
+    player.setTempo(score.tempo);
+    resetMix();
+    roll.layout();
+    roll.reveal(player.position());
+    lastMark = '';
+  }
+  draw();
+}
+$('modeTabs').hidden = phone;
+$('modeTabs').onclick = e => { if (e.target.dataset.mode) setMode(e.target.dataset.mode); };
+
+function setView(view) {
+  document.querySelector('.views').dataset.view = view;
+  for (const b of $('viewTabs').children) b.setAttribute('aria-pressed', b.dataset.view === view);
+  if (score) { roll.layout(); roll.reveal(player.position()); lastMark = ''; draw(); }
+}
+$('viewTabs').onclick = e => { const v = e.target.dataset.view; if (v) setView(v); };
+matchMedia('(max-width: 1000px)').addEventListener('change', e => {
+  if (e.matches && document.querySelector('.views').dataset.view === 'both') setView('photo');
+});
+
+// ---------- Drawing ----------
+
+let frame = 0;
+function wake() { if (!frame) frame = requestAnimationFrame(tick); }
+function tick() {
+  frame = 0;
+  if (!score) return;
+  if (player.playing) roll.reveal(player.position());
+  draw();
+  if (player.playing) wake();
+}
+
+const marks = Object.fromEntries(VOICES.map(v => [v, el('div', { className: `mark ${v}`, textContent: v, hidden: true })]));
+$('marks').append(...Object.values(marks));
+let lastMark = '';
+
+function draw() {
+  if (!score) return;
+  const pos = player.position(), gains = L.effectiveGains(player.mix);
+  const { on, a, b } = player.loop;
+  roll.state = { pos, sel, gains, loop: on ? { a, b } : null };
+  roll.draw();
+  $('seek').value = pos;
+  if (mode === 'sing') sing.update();
+  const m = L.measureAt(score, pos), unit = 4 / (score.beatType || 4);
+  $('where').textContent = player.countingIn ? 'Count-in' :
+    `Measure ${m + 1} of ${score.measures.length}, beat ${Math.floor((pos - score.measures[m].start) / unit + 0.001) + 1}`;
+  if (score.image && mode === 'fix') drawMarks(pos, gains);
+}
+
+function drawMarks(pos, gains) {
+  const now = {};
+  for (const v of VOICES) if (gains[v] > 0)
+    now[v] = score.voices[v].find(n => pos >= n.start - 0.001 && pos < noteEnd(n) - 0.001 && n.x != null && n.y != null);
+  const key = VOICES.map(v => now[v] ? `${now[v].id}@${now[v].midi}` : '-').join();
+  if (key === lastMark) return;
+  lastMark = key;
+  const { width, height } = score.image, placed = [];
+  let top = Infinity, bottom = -Infinity;
+  for (const v of VOICES) {
+    const n = now[v];
+    marks[v].hidden = !n;
+    if (!n) continue;
+    // Unison notes share one spot: put their markers side by side.
+    const near = placed.filter(p => Math.hypot(p.x - n.x, p.y - n.y) < width * 0.008).length;
+    placed.push(n);
+    marks[v].style.left = `calc(${n.x / width * 100}% + ${near * 22}px)`;
+    marks[v].style.top = `${n.y / height * 100}%`;
+    top = Math.min(top, n.y);
+    bottom = Math.max(bottom, n.y);
+  }
+  const box = $('photo');
+  if (!placed.length || !box.clientHeight) return;
+  const k = $('img').clientHeight / height;
+  if (top * k < box.scrollTop + 30 || bottom * k > box.scrollTop + box.clientHeight - 30) {
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollTo({ top: (top + bottom) / 2 * k - box.clientHeight / 2, behavior: calm ? 'auto' : 'smooth' });
+  }
+}
+$('img').onload = () => { lastMark = ''; draw(); showCrop(); };
+$('img').onclick = e => {
+  const r = e.target.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width * score.image.width, y = (e.clientY - r.top) / r.height * score.image.height;
+  let best = null;
+  for (const v of VOICES) for (const n of score.voices[v]) {
+    if (n.x == null || n.y == null) continue;
+    const d = Math.hypot(n.x - x, n.y - y);
+    if (!best || d < best.d) best = { d, v, n };
+  }
+  if (!best) return;
+  select(best.v, best.n.id);
+  player.seek(best.n.start);
+};
+
+// ---------- Selection and editing ----------
+
+const selected = () => sel && score.voices[sel.voice].find(n => n.id === sel.id);
+const LENGTHS = [[0.25, 'Sixteenth'], [0.5, 'Eighth'], [0.75, 'Dotted eighth'], [1, 'Quarter'], [1.5, 'Dotted quarter'],
+  [2, 'Half'], [3, 'Dotted half'], [4, 'Whole'], [6, 'Dotted whole']];
+
+function select(v, id) {
+  voice = v;
+  sel = id ? { voice: v, id } : null;
+  $('editMsg').textContent = '';
+  showSelection();
+  const n = selected();
+  if (n) roll.reveal(n.start, n.midi);
+  draw();
+}
+
+function showSelection() {
+  const n = selected();
+  if (!n) sel = null;
+  for (const b of $('pickVoice').children) b.setAttribute('aria-pressed', b.dataset.voice === voice);
+  for (const b of $('giveVoice').children) b.disabled = !n || b.dataset.voice === voice;
+  $('edit').disabled = !n;
+  $('undo').disabled = !history.past.length;
+  $('redo').disabled = !history.future.length;
+  $('tie').setAttribute('aria-pressed', !!n?.tie);
+  if (n) {
+    const m = L.measureAt(score, n.start), beat = (n.start - score.measures[m].start) / (4 / (score.beatType || 4)) + 1;
+    $('readout').textContent = `${VOICE_NAMES[voice]} ${noteName(n.midi, score.fifths)}, measure ${m + 1}, beat ${+beat.toFixed(2)}`;
+    const options = LENGTHS.some(([d]) => Math.abs(d - n.dur) < 0.001) ? LENGTHS : [[n.dur, `${+n.dur.toFixed(2)} beats`], ...LENGTHS];
+    $('dur').replaceChildren(...options.map(([d, name]) => el('option', { value: d, textContent: name, selected: Math.abs(d - n.dur) < 0.001 })));
+  } else {
+    $('readout').textContent = 'Press a note to fix it.';
+    $('dur').replaceChildren();
+  }
+  showCrop();
+}
+
+function showCrop() {
+  const n = selected(), img = $('img');
+  const ok = !!(score?.image && n && n.x != null && n.y != null && img.complete && img.naturalWidth);
+  $('crop').hidden = !ok;
+  if (!ok) return;
+  const c = $('cropCanvas'), g = c.getContext('2d');
+  const k = img.naturalWidth / score.image.width, w = img.naturalWidth * 0.2, h = w * c.height / c.width;
+  const cx = n.x * k, cy = n.y * k, z = c.width / w;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, (w / 2 - cx) * z, (h / 2 - cy) * z, img.naturalWidth * z, img.naturalHeight * z);
+  g.strokeStyle = roll.c[voice];
+  g.lineWidth = 5;
+  g.beginPath();
+  g.arc(c.width / 2, c.height / 2, 42, 0, Math.PI * 2);
+  g.stroke();
+}
+
+const snapshot = () => JSON.stringify({ title: score.title, voices: score.voices });
+
+function changed() {
+  player.setScore(score);
+  $('seek').max = player.total;
+  roll.setScore(score);
+  lastMark = '';
+  saver.touch();
+  showSelection();
+  draw();
+}
+
+function listen() {
+  const n = selected();
+  if (n && !player.playing) player.audition(n.midi);
+}
+
+function edit(fn) {
+  const before = snapshot();
+  const r = fn();
+  if (r.ok) {
+    history.push(before);
+    if ('id' in r) { sel = r.id ? { voice: r.voice, id: r.id } : null; voice = r.voice; }
+    changed();
+    const n = selected();
+    if (n) roll.reveal(n.start, n.midi);
+  } else showSelection();
+  $('editMsg').textContent = r.message || '';
+  return r.ok;
+}
+const editNote = (fn, ...args) => { if (selected() && edit(() => fn(score, sel.voice, sel.id, ...args)) && fn !== L.removeNote) listen(); };
+
+function travel(which) {
+  const state = history[which](snapshot());
+  if (!state) return;
+  Object.assign(score, JSON.parse(state));
+  $('title').value = score.title;
+  $('editMsg').textContent = '';
+  changed();
+}
+
+function step(dir) {
+  const notes = score.voices[voice];
+  if (!notes.length) return;
+  const n = selected(), pos = player.position();
+  let i = n ? notes.indexOf(n) + dir : notes.findIndex(x => noteEnd(x) > pos);
+  if (i < 0 && !n) i = notes.length - 1;
+  select(voice, notes[clamp(i, 0, notes.length - 1)].id);
+  if (!player.playing) player.seek(selected().start);
+  listen();
+}
+
+for (const [box, act] of [
+  ['pickVoice', v => {
+    const at = selected()?.start ?? null;
+    voice = v;
+    const n = at == null ? null : [...score.voices[v]].sort((a, b) => Math.abs(a.start - at) - Math.abs(b.start - at))[0];
+    select(v, n?.id);
+  }],
+  ['giveVoice', v => editNote(L.assignVoice, v)],
+]) $(box).append(...VOICES.map(v => {
+  const b = el('button', { type: 'button', textContent: v, className: `v${v}`, title: VOICE_NAMES[v], onclick: () => act(v) });
+  b.dataset.voice = v;
+  b.setAttribute('aria-label', VOICE_NAMES[v]);
+  return b;
+}));
+for (const b of document.querySelectorAll('[data-pitch]')) b.onclick = () => editNote(L.shiftPitch, +b.dataset.pitch);
+for (const b of document.querySelectorAll('[data-start]')) b.onclick = () => editNote(L.moveStart, +b.dataset.start);
+$('dur').onchange = e => editNote(L.setDuration, +e.target.value);
+$('tie').onclick = () => editNote(L.toggleTie);
+function removeSelected() {
+  const n = selected();
+  if (!n) return;
+  editNote(L.removeNote);
+  // Leave the playhead in the gap, so "Add note" fills it.
+  if (!player.playing) player.seek(n.start);
+}
+$('del').onclick = removeSelected;
+$('add').onclick = () => {
+  const n = selected();
+  if (edit(() => L.addNote(score, voice, n ? noteEnd(n) : Math.floor(player.position() * 2 + 0.001) / 2))) listen();
+};
+$('undo').onclick = () => travel('undo');
+$('redo').onclick = () => travel('redo');
+$('title').onchange = e => {
+  history.push(snapshot());
+  score.title = e.target.value.trim() || 'Untitled';
+  e.target.value = score.title;
+  document.title = `${score.title} - Choir Reader`;
+  saver.touch();
+  showSelection();
+};
+
+function showWarnings() {
+  $('warnBox').hidden = !score.warnings.length;
+  $('warnings').replaceChildren(...score.warnings.map(w => el('li', {}, el('button', {
+    type: 'button', textContent: `Measure ${w.measure + 1}: ${w.message}`,
+    onclick: () => {
+      const m = score.measures[clamp(w.measure, 0, score.measures.length - 1)];
+      select(voice, null);
+      player.seek(m.start);
+      roll.reveal(m.start);
+    },
+  }))));
+}
+
+// ---------- Player controls ----------
+
+function syncTransport() {
+  $('play').textContent = player.playing ? 'Pause' : 'Play';
+  $('seek').max = player.total;
+  if (score) { if (!player.playing) roll.reveal(player.position()); draw(); }
+}
+$('play').onclick = () => player.toggle();
+$('stop').onclick = () => player.stop();
+$('seek').oninput = e => player.seek(+e.target.value);
+$('countIn').onchange = e => { player.countIn = e.target.checked; };
+$('more').onclick = e => {
+  const open = $('controls').classList.toggle('open');
+  e.currentTarget.setAttribute('aria-expanded', open);
+};
+
+function setTempo(bpm, save = true) {
+  const t = clamp(Math.round(bpm) || 90, 40, 160);
+  player.setTempo(t);
+  $('tempo').value = $('tempoNum').value = t;
+  if (save && score.tempo !== t) { score.tempo = t; saver.touch(); }
+}
+$('tempo').oninput = e => setTempo(+e.target.value);
+$('tempoNum').onchange = e => setTempo(+e.target.value);
+
+function setLoop() {
+  const max = score.measures.length;
+  let a = clamp(Math.round(+$('loopA').value) || 1, 1, max), b = clamp(Math.round(+$('loopB').value) || max, 1, max);
+  if (b < a) [a, b] = [b, a];
+  $('loopA').value = a;
+  $('loopB').value = b;
+  const last = score.measures[b - 1];
+  player.setLoop($('loopOn').checked, score.measures[a - 1].start, last.start + last.length);
+  draw();
+}
+for (const id of ['loopOn', 'loopA', 'loopB']) $(id).onchange = setLoop;
+
+const strips = {};
+for (const v of VOICES) {
+  const volume = el('input', { type: 'range', min: 0, max: 1, step: 0.01 });
+  volume.setAttribute('aria-label', `${VOICE_NAMES[v]} volume`);
+  volume.oninput = () => { player.mix[v].volume = +volume.value; syncMix(); };
+  const button = (text, act) => el('button', { type: 'button', textContent: text, title: `${text}: ${VOICE_NAMES[v]}`, onclick: () => { act(); syncMix(); } });
+  const mute = button('Mute', () => { player.mix[v].mute = !player.mix[v].mute; });
+  const solo = button('Solo', () => { player.mix[v].solo = !player.mix[v].solo; });
+  const practice = button('Practice', () => {
+    const on = player.mix.practice !== v;
+    player.mix.practice = on ? v : null;
+    // A leftover mute or solo would hide the voice being practised.
+    if (on) for (const o of VOICES) Object.assign(player.mix[o], { mute: false, solo: false });
+  });
+  for (const b of [mute, solo, practice]) b.setAttribute('aria-label', `${b.textContent} ${VOICE_NAMES[v]}`);
+  strips[v] = { volume, mute, solo, practice };
+  $('mixer').append(el('div', { className: 'strip' },
+    el('span', { className: `badge ${v}`, textContent: v, title: VOICE_NAMES[v] }), volume,
+    el('div', { className: 'seg' }, mute, solo, practice)));
+}
+function syncMix() {
+  for (const v of VOICES) {
+    const m = player.mix[v], s = strips[v];
+    s.volume.value = m.volume;
+    s.mute.setAttribute('aria-pressed', m.mute);
+    s.solo.setAttribute('aria-pressed', m.solo);
+    s.practice.setAttribute('aria-pressed', player.mix.practice === v);
+  }
+  player.setMix();
+  lastMark = '';
+  draw();
+}
+function resetMix() {
+  player.mix.practice = null;
+  for (const v of VOICES) Object.assign(player.mix[v], { volume: 0.8, mute: false, solo: false });
+  syncMix();
+}
+$('resetMix').onclick = resetMix;
+
+// ---------- Export ----------
+
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+const fileName = (part, ext) => `${(score.title || 'Hymn').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim() || 'Hymn'} - ${part}.${ext}`;
+
+let exporting = false;
+async function runExport(label, work) {
+  if (exporting) return;
+  exporting = true;
+  $('exportMsg').textContent = `Making ${label}…`;
+  try { await work(); $('exportMsg').textContent = `${label} is ready in your downloads.`; }
+  catch (e) { $('exportMsg').textContent = `${label} failed. ${e.message}`; }
+  finally { exporting = false; }
+}
+const wav = (label, gains) => runExport(label, async () =>
+  download(await renderWav(score, { tempo: player.tempo, gains, countIn: $('wavCount').checked }), fileName(label, 'wav')));
+const serverFile = (kind, v, label) => runExport(label, async () => {
+  if (!await saver.flush()) throw new Error('Your last changes are not saved yet, so the file would be old.');
+  const res = await api(`/scores/${encodeURIComponent(score.id)}/export/${kind}/${v}`);
+  download(await res.blob(), fileName(v === 'all' ? 'Full choir' : VOICE_NAMES[v], kind === 'midi' ? 'mid' : 'musicxml'));
+});
+
+$('exportRows').append(...['all', ...VOICES].map(v => {
+  const name = v === 'all' ? 'Full choir' : VOICE_NAMES[v];
+  const button = (text, act, off) => el('button', { type: 'button', textContent: text, onclick: act, disabled: !!off, title: off ? 'Not in the demo' : '' });
+  const only = Object.fromEntries(VOICES.map(o => [o, o === v ? 1 : 0]));
+  const loud = Object.fromEntries(VOICES.map(o => [o, o === v ? 1 : 0.2]));
+  const tracks = v === 'all' ? [button('WAV', () => wav(name, { S: 1, A: 1, T: 1, B: 1 }))] : [
+    button('WAV alone', () => wav(`${name} alone`, only)),
+    button('WAV, others quiet', () => wav(`${name} loud`, loud)),
+  ];
+  return el('div', { className: 'exrow' },
+    el('span', { className: `badge ${v}`, textContent: v === 'all' ? '4' : v }), el('span', { textContent: name }),
+    el('div', { className: 'row' }, ...tracks,
+      ...(phone ? [] : [button('MIDI', () => serverFile('midi', v, `${name} MIDI`), demo), button('MusicXML', () => serverFile('musicxml', v, `${name} MusicXML`), demo)])));
+}));
+$('openExport').onclick = () => { $('exportTempo').textContent = player.tempo; $('exportMsg').textContent = ''; $('export').showModal(); };
+$('closeExport').onclick = () => $('export').close();
+
+// ---------- Keyboard ----------
+
+// Space means play/pause, except when a control was reached with Tab: then it presses that control.
+let byKeyboard = false;
+addEventListener('pointerdown', () => { byKeyboard = false; }, true);
+const isTyping = t => t.matches?.('input:not([type=range]):not([type=checkbox]), textarea, select');
+const ownsSpace = t => isTyping(t) || (byKeyboard && t.matches?.('button, a, input[type=checkbox]'));
+
+addEventListener('keydown', e => {
+  if (e.key === 'Tab') byKeyboard = true;
+  if (!score || $('export').open || e.altKey) return;
+  const t = e.target, ctrl = e.ctrlKey || e.metaKey;
+  if (e.key === ' ' && !ctrl) {
+    if (ownsSpace(t)) return;
+    e.preventDefault();
+    if (!e.repeat) player.toggle();
+    return;
+  }
+  if (isTyping(t)) return;
+  if (ctrl) {
+    const k = e.key.toLowerCase();
+    if (mode === 'fix' && (k === 'z' || k === 'y')) { e.preventDefault(); travel(k === 'y' || e.shiftKey ? 'redo' : 'undo'); }
+    return;
+  }
+  if (t.matches?.('input[type=range]')) return;
+  const act = {
+    ...(mode === 'sing' ? { ArrowLeft: () => sing.step(-1), ArrowRight: () => sing.step(1) } : {
+    ArrowUp: selected() && (() => editNote(L.shiftPitch, e.shiftKey ? 12 : 1)),
+    ArrowDown: selected() && (() => editNote(L.shiftPitch, e.shiftKey ? -12 : -1)),
+    ArrowLeft: () => step(-1),
+    ArrowRight: () => step(1),
+    Delete: selected() && removeSelected,
+    Escape: () => select(voice, null) }),
+  }[e.key];
+  if (act) { e.preventDefault(); act(); }
+});
+addEventListener('keyup', e => {
+  if (e.key === ' ' && score && !$('export').open && !ownsSpace(e.target)) e.preventDefault();
+});
+
+if (shelf) {
+  $('drop').hidden = true;
+  $('lockForm').onsubmit = async e => {
+    e.preventDefault();
+    showError($('lockError'), '');
+    try { await shelf.unlock($('pass').value); $('pass').value = ''; go(); }
+    catch (err) { showError($('lockError'), err.message); }
+  };
+}
+go();

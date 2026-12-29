@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en" data-site="phone">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Choir Reader</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main id="lock" class="page" hidden>
+  <h1>Choir Reader</h1>
+  <form id="lockForm">
+    <label for="pass">Choir password</label>
+    <input id="pass" type="password" autocomplete="current-password" required>
+    <button type="submit" class="primary">Open</button>
+  </form>
+  <p class="quiet">Ask your choir director for it. This phone will remember it.</p>
+  <div id="lockError" class="notice bad" role="alert" hidden></div>
+</main>
+
+
+<main id="home" class="page">
+  <h1>Choir Reader</h1>
+  <label id="drop" class="drop">
+    <input id="file" type="file" accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf,.musicxml,.xml">
+    <strong>Add a hymn page</strong>
+    <span>Drop a photo or PDF here, or press to choose one.</span>
+    <span class="quiet">JPG, PNG, PDF or MusicXML. Flat page, even light, whole staff in the picture.</span>
+  </label>
+  <div id="homeError" class="notice bad" role="alert" hidden></div>
+  <h2>Your scores</h2>
+  <ul id="scores" class="scores"></ul>
+  <p id="scoresNote" class="quiet">Loading…</p>
+</main>
+
+<main id="reading" class="page" hidden>
+  <h1>Reading the page</h1>
+  <p id="stage" class="stage" role="status">Sending the file</p>
+  <p>Time so far: <span id="elapsed" class="num">0:00</span></p>
+  <p class="quiet">This can take a few minutes. You can leave this tab open and come back.</p>
+  <div id="readError" class="notice bad" role="alert" hidden></div>
+  <button id="readBack" type="button">Back to scores</button>
+</main>
+
+<div id="score" hidden>
+  <header class="top">
+    <button id="back" type="button">Scores</button>
+    <input id="title" class="title" aria-label="Title" maxlength="200" autocomplete="off">
+    <span id="saveState" class="save" role="status"></span>
+    <button id="retry" type="button" hidden>Try again</button>
+    <div id="modeTabs" class="seg" role="group" aria-label="What to do">
+      <button type="button" data-mode="sing">Sing</button><button type="button" data-mode="fix">Fix</button>
+    </div>
+    <button id="openExport" type="button">Export</button>
+  </header>
+
+  <main id="sing" class="sing">
+    <div id="iSing" class="ising" role="group" aria-label="The voice you sing"></div>
+    <div class="paper">
+      <div id="strip" class="strip" tabindex="0" aria-label="Your music. Tap a note to go there.">
+        <div id="film" class="film"><img id="filmImg" alt="The hymn page"><svg id="over" class="over" aria-hidden="true"></svg></div>
+      </div>
+    </div>
+    <div class="tools">
+      <div class="tool"><span>Names in the notes</span><div id="names" class="seg">
+        <button type="button" data-names="abc">A B C</button><button type="button" data-names="solfa">Do Re Mi</button><button type="button" data-names="off">Off</button></div></div>
+      <div class="tool"><span>Listen to</span><div id="hear" class="seg">
+        <button type="button" data-hear="only">Just me</button><button type="button" data-hear="me">Me louder</button><button type="button" data-hear="all">Choir</button><button type="button" data-hear="without">Mute me</button></div></div>
+      <div class="tool"><span>Speed</span><div id="speed" class="seg">
+        <button type="button" data-speed="0.6">Slow</button><button type="button" data-speed="0.8">Medium</button><button type="button" data-speed="1">Full</button></div></div>
+      <div class="tool" id="pageTool"><span>Show</span><div id="lineView" class="seg">
+        <button type="button" data-view="line">One line</button><button type="button" data-view="page">Whole page</button></div></div>
+      <button id="repeatLine" type="button" aria-pressed="false">Repeat this line</button>
+    </div>
+    <p id="lyricsNote" class="quiet" hidden>This score came without a photo, so the staff is drawn simply and has no words.</p>
+
+    <section id="card" class="card" aria-label="Your note">
+      <div class="big"><span id="noteName"></span><small id="noteSolfa"></small></div>
+      <div id="ladder" class="ladder"></div>
+      <div class="facts">
+        <p><strong id="notePlace"></strong><br><span id="noteHint" class="quiet"></span></p>
+        <p id="noteLength"></p>
+        <p id="noteMove"></p>
+      </div>
+      <div class="blend"><h2>Blend</h2><ul id="noteBlend"></ul></div>
+      <div class="row cardrow">
+        <button id="prevNote" type="button">Note before</button><button id="myNote" type="button" class="primary">Hear my note</button><button id="nextNote" type="button">Next note</button>
+      </div>
+    </section>
+    <button id="startQuiz" type="button" class="quizstart">Quiz me on my notes</button>
+    <section id="quiz" class="card quiz" aria-labelledby="quizAsk" hidden>
+      <h2 id="quizAsk"></h2>
+      <div id="quizPic" class="ladder"></div>
+      <div id="answers" class="answers" role="group" aria-label="Pick a letter"></div>
+      <p id="quizSay" role="status"></p>
+      <div class="row"><button id="quizNext" type="button" class="primary" hidden>Next note</button><button id="endQuiz" type="button">Stop quiz</button></div>
+    </section>
+  </main>
+
+  <main id="fix" class="work" hidden>
+    <section class="views" aria-label="Score">
+      <div class="viewbar">
+        <div id="viewTabs" class="seg" role="group" aria-label="View">
+          <button type="button" data-view="photo">Photo</button>
+          <button type="button" data-view="roll">Piano roll</button>
+          <button type="button" data-view="both" class="wide">Both</button>
+        </div>
+        <div class="seg zoom" role="group" aria-label="Piano roll zoom">
+          <button id="zoomOut" type="button" aria-label="Zoom out">−</button>
+          <button id="zoomIn" type="button" aria-label="Zoom in">+</button>
+        </div>
+      </div>
+      <div class="stagewrap">
+        <div id="photo" class="photo" tabindex="0" aria-label="Photo of the page">
+          <div class="sheet"><img id="img" alt="The hymn page"><div id="marks"></div></div>
+        </div>
+        <div id="roll" class="roll" tabindex="0" aria-label="Piano roll. Arrow keys left and right pick a note, up and down change its pitch.">
+          <div id="spacer"><canvas id="canvas"></canvas></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="side">
+      <section aria-labelledby="fixHead">
+        <h2 id="fixHead">Fix notes</h2>
+        <div class="field"><span>Voice</span><div id="pickVoice" class="seg voices" role="group" aria-label="Voice to work on"></div></div>
+        <p id="readout" class="readout" aria-live="polite"></p>
+        <figure id="crop" hidden><canvas id="cropCanvas" width="640" height="360"></canvas><figcaption class="quiet">About here on the page</figcaption></figure>
+        <p id="editMsg" class="msg" role="status"></p>
+        <fieldset id="edit">
+          <legend class="sr">Change the selected note</legend>
+          <div class="field"><span>Pitch</span><div class="seg">
+            <button type="button" data-pitch="-12">Octave −</button><button type="button" data-pitch="-1">Down</button><button type="button" data-pitch="1">Up</button><button type="button" data-pitch="12">Octave +</button>
+          </div></div>
+          <div class="field"><label for="dur">Length</label><select id="dur"></select></div>
+          <div class="field"><span>Start</span><div class="seg">
+            <button type="button" data-start="-0.25">Earlier</button><button type="button" data-start="0.25">Later</button>
+          </div></div>
+          <div class="field"><span>Give to</span><div id="giveVoice" class="seg voices" role="group" aria-label="Give this note to another voice"></div></div>
+          <div class="row"><button id="tie" type="button">Tied to note before</button><button id="del" type="button">Delete note</button></div>
+        </fieldset>
+        <div class="row"><button id="add" type="button">Add note</button><button id="undo" type="button">Undo</button><button id="redo" type="button">Redo</button></div>
+      </section>
+      <section id="warnBox" aria-labelledby="warnHead">
+        <h2 id="warnHead">Check these</h2>
+        <ul id="warnings" class="warnings"></ul>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="player" aria-label="Player">
+    <div class="transport">
+      <button id="play" type="button" class="primary play">Play</button>
+      <button id="stop" type="button">Stop</button>
+      <span id="where" class="num where"></span>
+      <input id="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Position in the song">
+      <button id="more" type="button" class="narrow" aria-expanded="false" aria-controls="controls">Voices</button>
+    </div>
+    <div id="controls" class="controls">
+      <div class="options">
+        <label class="tempo">Tempo <input id="tempo" type="range" min="40" max="160" step="1"></label>
+        <input id="tempoNum" type="number" min="40" max="160" step="1" aria-label="Tempo, quarter notes per minute">
+        <label class="check"><input id="countIn" type="checkbox"> Count-in</label>
+        <label class="check"><input id="loopOn" type="checkbox"> Loop measures</label>
+        <input id="loopA" type="number" min="1" value="1" aria-label="Loop from measure">
+        <span>to</span>
+        <input id="loopB" type="number" min="1" value="1" aria-label="Loop to measure">
+        <button id="resetMix" type="button">All voices</button>
+      </div>
+      <div id="mixer" class="mixer"></div>
+    </div>
+  </footer>
+</div>
+
+<dialog id="export" aria-labelledby="exportHead">
+  <div class="dialoghead"><h2 id="exportHead">Export</h2><button id="closeExport" type="button">Close</button></div>
+  <p>WAV tracks play on any phone. They use the tempo set now: <span id="exportTempo" class="num"></span>.</p>
+  <label class="check"><input id="wavCount" type="checkbox" checked> Start WAV tracks with a one-bar count-in</label>
+  <div id="exportRows"></div>
+  <p id="exportMsg" class="msg" role="status"></p>
+</dialog>
+</body>
+</html>
