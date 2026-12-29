@@ -7,7 +7,7 @@ const SHARP = [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [3, 0], [3, 1], [4, 0], [
 const SOLFA_UP = ['do', 'di', 're', 'ri', 'mi', 'fa', 'fi', 'sol', 'si', 'la', 'li', 'ti'];
 const SOLFA_DOWN = ['do', 'ra', 're', 'me', 'mi', 'fa', 'fi', 'sol', 'le', 'la', 'te', 'ti'];
 const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th'];
-const BOTTOM = { G: 30, F: 18, C: 24 };           // step of the bottom line: E4, G2, F3
+const BOTTOM = { G: 30, G8: 23, F: 18, C: 24 };  // step of the bottom line: E4, G2, F3. G8 is treble sounding an octave down (men in unison)
 const CLEF = { G: 'treble', F: 'bass', C: 'alto' };
 export const HINT = {
   G: { line: 'Lines, bottom up: E G B D F', space: 'Spaces, bottom up: F A C E' },

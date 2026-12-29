@@ -294,7 +294,7 @@ export class Sing {
   ladder(box, pos, letters, n) {
     const low = Math.min(-2, pos - 1), high = Math.max(10, pos + 1), h = 9, y = p => (high - p) * h + 8;
     const g = svg('svg', { viewBox: `0 0 150 ${(high - low) * h + 16}`, role: 'img', 'aria-label': 'Where the note sits on the staff' });
-    const bottom = { G: 2, F: 4, C: 3 }[this.clef(n)];
+    const bottom = { G: 2, G8: 2, F: 4, C: 3 }[this.clef(n)];
     for (let p = 0; p <= 8; p += 2) g.append(svg('line', { x1: 34, x2: 146, y1: y(p), y2: y(p) }));
     for (let p = -2; p >= pos; p -= 2) g.append(svg('line', { x1: 78, x2: 112, y1: y(p), y2: y(p) }));
     for (let p = 10; p <= pos; p += 2) g.append(svg('line', { x1: 78, x2: 112, y1: y(p), y2: y(p) }));
