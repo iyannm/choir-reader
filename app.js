@@ -1,9 +1,12 @@
 import * as L from './logic.js';
 import { LINES, PARTS, VOICES, VOICE_NAMES, partName, noteEnd, noteName, clamp } from './logic.js';
-import { Player, renderWav } from './player.js';
+import { Player } from './player.js';
+import * as playing from './player.js';
+import * as sounds from './sound.js';
 import { Roll } from './roll.js';
 import { Sing } from './sing.js';
 import { Shelf } from './shelf.js';
+import { Members } from './members.js';
 import { Home, show as numberOf } from './lineup.js';
 
 const $ = id => document.getElementById(id);
@@ -39,7 +42,7 @@ async function api(path, options) {
 let homeHash = '#/services';   // where "Back" goes
 const getJson = async path => shelf ? shelf.get(path) : (await api(path)).json();
 
-const home = new Home({ phone, getJson, api });
+const home = new Home({ phone, getJson, api, members: phone ? null : new Members(api) });
 
 // ---------- Saving ----------
 
@@ -99,6 +102,13 @@ function showPage(id) {
 }
 function showError(box, message) { box.textContent = message; box.hidden = !message; }
 
+/** The singer's name, faint, over the sheet: a picture that gets out shows whose it was. */
+function mark(name) {
+  const safe = name.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), wide = Math.max(200, name.length * 11 + 70);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${wide}" height="130"><text x="${wide / 2}" y="70" text-anchor="middle" transform="rotate(-18 ${wide / 2} 65)" font-family="sans-serif" font-size="17" fill="#26211a" fill-opacity=".17">${safe}</text></svg>`;
+  $('mark').style.backgroundImage = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
 async function go() {
   const mine = ++route;
   await home.leave();
@@ -113,7 +123,13 @@ async function go() {
     saver.reset();
   }
   document.title = 'Choir Reader';
-  if (shelf && !await shelf.ready()) return showPage('lock');
+  if (shelf) {
+    if (!await shelf.ready()) return showPage('lock');
+    $('openExport').hidden = !shelf.director;
+    $('who').hidden = false;
+    $('whoName').textContent = `Signed in as ${shelf.name}.`;
+    mark(shelf.name);
+  }
   if (demo) return openScore(await (await fetch('demo-score.json')).json());
   const [, kind, raw] = location.hash.split('/');
   const id = raw && decodeURIComponent(raw);
@@ -634,6 +650,11 @@ function download(blob, name) {
 }
 const fileName = (part, ext) => `${(score.title || 'Hymn').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim() || 'Hymn'} - ${part}.${ext}`;
 
+// On a phone only the director's sign-in brings the export code along.
+const exporter = async () => {
+  const code = shelf ? await shelf.exportCode() : await import('./export.js');
+  return code.default({ logic: L, sound: sounds, player: playing });
+};
 let exporting = false;
 async function runExport(label, work) {
   if (exporting) return;
@@ -644,7 +665,7 @@ async function runExport(label, work) {
   finally { exporting = false; }
 }
 const wav = (label, gains) => runExport(label, async () =>
-  download(await renderWav(score, { tempo: player.tempo, gains, countIn: $('wavCount').checked,
+  download(await (await exporter())(score, { tempo: player.tempo, gains, countIn: $('wavCount').checked,
     sound: player.sound, skipIntro: player.skipIntro, verses: player.verses }), fileName(label, 'wav')));
 const serverFile = (kind, v, label) => runExport(label, async () => {
   if (!await saver.flush()) throw new Error('Your last changes are not saved yet, so the file would be old.');
@@ -668,6 +689,7 @@ const exportRow = v => {
       ...(phone ? [] : [button('MIDI', () => serverFile('midi', v, `${name} MIDI`), demo), ...(v === 'O' ? [] : [button('MusicXML', () => serverFile('musicxml', v, `${name} MusicXML`), demo)])])));
 };
 $('openExport').onclick = () => {
+  if (shelf && !shelf.director) return;
   const rows = VOICES.flatMap(v => L.splits(score, v) ? [`${v}1`, `${v}2`] : [v]);
   $('exportRows').replaceChildren(...['all', ...rows, 'O'].map(exportRow));
   $('exportTempo').textContent = player.tempo; $('exportMsg').textContent = ''; $('export').showModal(); };
@@ -717,8 +739,14 @@ if (shelf) {
   $('lockForm').onsubmit = async e => {
     e.preventDefault();
     showError($('lockError'), '');
-    try { await shelf.unlock($('pass').value); $('pass').value = ''; go(); }
+    const button = e.target.querySelector('button');
+    button.disabled = true;
+    try { await shelf.unlock($('pass').value, $('code').value); $('pass').value = $('code').value = ''; go(); }
     catch (err) { showError($('lockError'), err.message); }
+    finally { button.disabled = false; }
   };
+  $('signOut').onclick = () => { shelf.forget(); location.hash = '#/services'; location.reload(); };
+  // Saving the sheet picture by a long press is not for the choir.
+  for (const kind of ['contextmenu', 'dragstart']) $('sing').addEventListener(kind, e => { if (!shelf.director) e.preventDefault(); });
 }
 go();

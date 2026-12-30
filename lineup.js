@@ -30,21 +30,21 @@ export function services(lineups) {
 }
 
 export class Home {
-  constructor({ phone, getJson, api }) {
-    Object.assign(this, { phone, getJson, api, hymns: [], lineups: {} });
+  constructor({ phone, getJson, api, members }) {
+    Object.assign(this, { phone, getJson, api, members, hymns: [], lineups: {} });
     $('find').oninput = () => this.drawHymns();
     $('month').onchange = () => this.edit($('month').value);
     $('addDay').onclick = () => this.addDay();
   }
 
   async show(tab) {
-    const tabs = ['services', 'hymns', ...(this.phone ? [] : ['lineup', 'add'])];
+    const tabs = ['services', 'hymns', ...(this.phone ? [] : ['lineup', 'members', 'add'])];
     this.tab = tabs.includes(tab) ? tab : 'services';
     for (const a of $('homeTabs').children) {
       a.hidden = !tabs.includes(a.dataset.tab);
       if (a.dataset.tab === this.tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
-    for (const t of ['services', 'hymns', 'lineup', 'add']) $(`tab-${t}`).hidden = t !== this.tab;
+    for (const t of ['services', 'hymns', 'lineup', 'members', 'add']) $(`tab-${t}`).hidden = t !== this.tab;
     const note = $('homeNote');
     note.hidden = false;
     if (!this.hymns.length) note.textContent = 'Loading…';
@@ -57,6 +57,7 @@ export class Home {
     for (const m of Object.values(this.lineups)) for (const h of [m.offering, m.recessional, ...m.services.flatMap(s => s.hymns)]) if (h?.now) this.now.set(h.number, h.now);
     if (this.tab === 'services') this.drawServices();
     if (this.tab === 'hymns') this.drawHymns();
+    if (this.tab === 'members') this.members.show();
     if (this.tab === 'lineup') this.edit($('month').value || Object.keys(this.lineups).filter(m => m >= today().slice(0, 7))[0] || today().slice(0, 7));
   }
 

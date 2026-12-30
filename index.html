@@ -15,11 +15,12 @@
 <main id="lock" class="page" hidden>
   <h1>Choir Reader</h1>
   <form id="lockForm">
-    <label for="pass">Choir password</label>
+    <label for="code">Your own code</label>
+    <input id="code" type="text" autocomplete="username" autocapitalize="characters" autocorrect="off" spellcheck="false" required>
+    <label for="pass">Password</label>
     <input id="pass" type="password" autocomplete="current-password" required>
     <button type="submit" class="primary">Open</button>
   </form>
-  <p class="quiet">Ask your choir director for it. This phone will remember it.</p>
   <div id="lockError" class="notice bad" role="alert" hidden></div>
 </main>
 
@@ -27,7 +28,7 @@
 <main id="home" class="page">
   <h1>Choir Reader</h1>
   <nav id="homeTabs" class="tabs" aria-label="Pages">
-    <a href="#/services" data-tab="services">Services</a><a href="#/hymns" data-tab="hymns">All hymns</a><a href="#/lineup" data-tab="lineup">Line-up</a><a href="#/add" data-tab="add">Add a page</a>
+    <a href="#/services" data-tab="services">Services</a><a href="#/hymns" data-tab="hymns">All hymns</a><a href="#/lineup" data-tab="lineup">Line-up</a><a href="#/members" data-tab="members">Members</a><a href="#/add" data-tab="add">Add a page</a>
   </nav>
   <div id="homeError" class="notice bad" role="alert" hidden></div>
   <p id="homeNote" class="quiet">Loading…</p>
@@ -44,6 +45,19 @@
     <div class="gridwrap"><div id="grid" class="grid"></div></div>
     <button id="addDay" type="button">Add another day</button>
   </div>
+  <div id="tab-members" hidden>
+    <div class="monthlyboxes">
+      <label><span>Choir password (look, listen, practise)</span><input id="choirPass" type="text" autocomplete="off" spellcheck="false"></label>
+      <label><span>Director password (also Export)</span><input id="directorPass" type="text" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <p id="memberState" class="save" role="status"></p>
+    <ul id="memberList" class="members"></ul>
+    <form id="addMembers">
+      <label for="newNames">Add members, one name on each line</label>
+      <textarea id="newNames" rows="4"></textarea>
+      <button type="submit" class="primary">Make their codes</button>
+    </form>
+  </div>
   <div id="tab-add" hidden>
   <label id="drop" class="drop">
     <input id="file" type="file" multiple accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf,.musicxml,.xml">
@@ -52,6 +66,7 @@
     <span class="quiet">JPG, PNG, PDF or MusicXML. Flat page, even light, whole staff in the picture. Pages go in file name order (page1, page2).</span>
   </label>
   </div>
+  <p id="who" class="who quiet" hidden><span id="whoName"></span> <button id="signOut" type="button">Sign out</button></p>
 </main>
 
 <main id="reading" class="page" hidden>
@@ -84,6 +99,7 @@
     </div>
     <p id="cue" class="cue"></p>
     <div class="paper">
+      <div id="mark" class="nametag" aria-hidden="true"></div>
       <div id="strip" class="strip" tabindex="0" aria-label="Your music. Tap a note to go there.">
         <div id="film" class="film"><img id="filmImg" alt="The hymn page"><svg id="over" class="over" aria-hidden="true"></svg></div>
       </div>

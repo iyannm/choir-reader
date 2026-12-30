@@ -409,19 +409,3 @@ export function toggleTie(score, voice, id) {
   note.tie = !note.tie;
   return { ok: true };
 }
-
-/** 16-bit mono WAV from Float32 samples, raised or lowered to a safe peak. */
-export function encodeWav(samples, rate) {
-  let peak = 0;
-  for (const s of samples) peak = Math.max(peak, Math.abs(s));
-  const k = peak > 0 ? 0.89 / peak : 1;
-  const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
-  const text = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
-  text(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); text(8, 'WAVEfmt ');
-  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
-  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  text(36, 'data'); view.setUint32(40, samples.length * 2, true);
-  for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, Math.round(samples[i] * k * 32767), true);
-  return view.buffer;
-}

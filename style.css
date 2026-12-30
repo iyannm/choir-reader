@@ -267,3 +267,21 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
 }
 
 .cue { margin: 0; min-height: 1.45em; font-weight: 600; }
+
+#lockForm { display: grid; gap: .4rem; max-width: 22rem; }
+#lockForm input { min-height: 48px; margin-bottom: .7rem; }
+#code { text-transform: uppercase; }
+#code::placeholder { text-transform: none; }
+.who { margin-top: 1.6rem; }
+.paper { position: relative; }
+.nametag { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+[data-site=phone] .film { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+@media print { [data-site=phone] body { display: none; } }
+.members { list-style: none; margin: 1rem 0 1.5rem; padding: 0; }
+.members li { display: grid; grid-template-columns: minmax(8rem, 1fr) 8.5rem 10rem auto; gap: .5rem 1rem; align-items: center; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.members .code { font: 600 1.05rem/1.2 ui-monospace, Consolas, monospace; }
+.members .isoff .code { text-decoration: line-through; color: var(--soft); }
+.members input, .monthlyboxes input, #addMembers textarea { width: 100%; min-height: 44px; border: 1px solid var(--edge); border-radius: 6px; background: var(--card); color: inherit; font: inherit; padding: .4rem .7rem; }
+#addMembers { display: grid; gap: .5rem; justify-items: start; }
+.page:has(#tab-members:not([hidden])) { max-width: 980px; }
+@media (max-width: 900px) { .members li { grid-template-columns: 1fr auto; } }

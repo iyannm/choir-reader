@@ -1,7 +1,7 @@
-import { BUSES, PARTS, Clock, clamp, effectiveGains, encodeWav, entryBeat, legsOf, partEvents, scoreEnd, sungIn } from './logic.js';
+import { BUSES, PARTS, Clock, clamp, effectiveGains, entryBeat, legsOf, partEvents, scoreEnd, sungIn } from './logic.js';
 import { LONGEST_RELEASE, loadNotes, makeChannel, makeKit, startNote } from './sound.js';
 
-const LOOKAHEAD = 0.15, TICK_MS = 30, BREATH = 0.045, MASTER = 0.2;
+export const LOOKAHEAD = 0.15, TICK_MS = 30, BREATH = 0.045, MASTER = 0.2;
 
 function click(ctx, dest, t, strong) {
   const o = ctx.createOscillator(), g = ctx.createGain();
@@ -17,13 +17,13 @@ function click(ctx, dest, t, strong) {
 }
 
 /** Clicks for one full bar from time t; returns the time the music starts. */
-function countInClicks(ctx, dest, score, tempo, t, sink) {
+export function countInClicks(ctx, dest, score, tempo, t, sink) {
   const beats = score.beats || 4, step = 4 / (score.beatType || 4) * 60 / tempo;
   for (let i = 0; i < beats; i++) sink.push(click(ctx, dest, t + i * step, i === 0));
   return t + beats * step;
 }
 
-const breath = (event, rate) => Math.min(BREATH, (event.end - event.start) / rate * 0.2);
+export const breath = (event, rate) => Math.min(BREATH, (event.end - event.start) / rate * 0.2);
 
 export class Player {
   constructor(onState) {
@@ -292,50 +292,4 @@ export class Player {
       this.#startHeld(to2.a, t);
     }
   }
-}
-
-/** Renders a practice track in the browser. gains: {S,A,T,B,O}, leave a part out to silence it. S1 and S2 can differ from S. */
-export async function renderWav(score, { tempo, gains, countIn, sound = 'organ', skipIntro = false, verses }) {
-  const RATE = 32000, spb = 60 / tempo;
-  const bar = countIn ? (score.beats || 4) * 4 / (score.beatType || 4) * spb : 0;
-  // Without the organ the introduction is silent, so leave it out.
-  const legs = legsOf(score, { skipIntro: skipIntro || !gains.O, verses });
-  const beats = legs.reduce((sum, l) => sum + l.b - l.a + l.hold, 0);
-  const ctx = new OfflineAudioContext(1, Math.ceil((0.1 + bar + beats * spb + 0.8) * RATE), RATE);
-  const kit = makeKit(ctx), master = ctx.createGain();
-  master.gain.value = MASTER;
-  master.connect(ctx.destination);
-  const t0 = countIn ? countInClicks(ctx, master, score, tempo, 0.1, []) : 0.1;
-  const jobs = [], used = BUSES.filter(v => gains[v] ?? gains[v[0]]);
-  const stanzas = new Map(legs.map(l => [l.verse, sungIn(score, l.verse)]));
-  const eventsOf = (v, verse) => partEvents(stanzas.get(verse), v[0]).filter(e => e.bus === v);
-  await Promise.all(used.map(v => loadNotes(v === 'O' ? 'organ' : sound, [...stanzas.keys()].flatMap(k => eventsOf(v, k)).map(e => e.midi), 30)));
-  for (const v of used) {
-    const sings = new Map([...stanzas.keys()].map(k => [k, eventsOf(v, k)]));
-    if (![...sings.values()].some(l => l.length)) continue;
-    const channel = makeChannel(kit, v[0], master);
-    channel.gain.gain.value = gains[v] ?? gains[v[0]];
-    let from = 0;
-    for (const l of legs) {
-      for (const e of sings.get(l.verse)) {
-        if (e.start < l.a - 1e-6 || e.start >= l.b - 1e-6) continue;
-        const at = t0 + (from + e.start - l.a) * spb;
-        const end = Math.min(e.end, l.b), held = l.hold && e.end > l.b - 0.01 ? l.hold : 0;
-        jobs.push({ at, add: () => startNote(kit, channel, sound, e.midi, at).off(at + (end - e.start + held) * spb - breath(e, 1 / spb)) });
-      }
-      from += l.b - l.a + l.hold;
-    }
-  }
-  // Notes waiting to sound still cost time, so add them a few seconds ahead. Browsers without suspend get all at once.
-  const CHUNK = 4, groups = new Map();
-  for (const j of jobs) {
-    const k = typeof ctx.suspend === 'function' ? Math.max(0, Math.floor(j.at / CHUNK) - 1) : 0;
-    groups.set(k, [...(groups.get(k) || []), j]);
-  }
-  for (const [k, list] of groups) {
-    if (!k) list.forEach(j => j.add());
-    else ctx.suspend(k * CHUNK).then(() => { list.forEach(j => j.add()); ctx.resume(); });
-  }
-  const buffer = await ctx.startRendering();
-  return new Blob([encodeWav(buffer.getChannelData(0), RATE)], { type: 'audio/wav' });
 }
