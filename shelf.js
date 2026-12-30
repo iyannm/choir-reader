@@ -14,9 +14,30 @@ export class Shelf {
     if (!res.ok) throw new Error('That score is not here any more.');
     return res;
   }
-  async open(name, key = this.key) {
+  async read(name, key) {
     const data = new Uint8Array(await (await this.file(name)).arrayBuffer());
     return crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(0, 12) }, key, data.slice(12));
+  }
+  /** The keys change when the members change. A page that was open then still has the old key, so get the new one and try again. */
+  async open(name, which = 'key') {
+    try { return await this.read(name, this[which]); } catch (e) { if (e.name !== 'OperationError') throw e; }
+    await this.renew();
+    try { return await this.read(name, this[which]); } catch (e) {
+      throw e.name === 'OperationError' ? new Error('The choir site is being updated. Try again in a few minutes.') : e;
+    }
+  }
+  renew() {
+    return this.renewing ||= (async () => {
+      const saved = store.get() || this.raw;
+      let ok;
+      try { ok = saved && await this.use(b64(saved), await (await this.file('lock.json')).json()); } catch (e) {
+        throw e.name === 'OperationError' ? new Error('The choir site is being updated. Try again in a few minutes.') : e;
+      }
+      if (ok) return;
+      this.forget();
+      this.list = this.lineups = this.key = this.exportKey = null;
+      throw new Error('Your code or password changed. Sign in again.');
+    })().finally(() => { this.renewing = null; });
   }
   async json(name) { return JSON.parse(new TextDecoder().decode(await this.open(name))); }
   /** raw comes from password + code. It opens one slot of lock.json, and the slot holds this person's keys. */
@@ -30,13 +51,15 @@ export class Shelf {
       this.key = await key(card.key);
       this.exportKey = card.export ? await key(card.export) : null;
       this.name = card.name;
-      this.list = await this.json('index.bin');
+      this.raw = btoa(String.fromCharCode(...raw));
+      this.list = JSON.parse(new TextDecoder().decode(await this.read('index.bin', this.key)));
+      this.lineups = null;
       return true;
     }
     return false;
   }
   get director() { return !!this.exportKey; }
-  forget() { store.set(null); }
+  forget() { store.set(null); this.raw = null; }
   async ready() {
     if (this.list) return true;
     const saved = store.get();
@@ -57,7 +80,7 @@ export class Shelf {
   /** The part of the app that makes files. Locked with a key only the director gets. */
   exportCode() {
     return this.code ||= (async () => {
-      const url = URL.createObjectURL(new Blob([await this.open('export.bin', this.exportKey)], { type: 'text/javascript' }));
+      const url = URL.createObjectURL(new Blob([await this.open('export.bin', 'exportKey')], { type: 'text/javascript' }));
       try { return await import(url); } finally { URL.revokeObjectURL(url); }
     })().catch(e => { this.code = null; throw e; });
   }

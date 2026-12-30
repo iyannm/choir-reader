@@ -139,7 +139,10 @@ async function go() {
       const s = await getJson(`/scores/${encodeURIComponent(id)}`);
       if (mine === route) openScore(s);
     } catch (e) {
-      if (mine === route) { showHome('hymns'); showError($('homeError'), `Could not open that score. ${e.message}`); }
+      if (mine !== route) return;
+      if (shelf && !shelf.list) { showPage('lock'); return showError($('lockError'), e.message); }
+      showHome('hymns');
+      showError($('homeError'), `Could not open that score. ${e.message}`);
     }
     return;
   }
