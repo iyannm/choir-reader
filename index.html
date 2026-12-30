@@ -121,7 +121,7 @@
         <button type="button" data-intro="play">Play it</button><button type="button" data-intro="skip">Skip</button></div></div>
       <button id="repeatLine" type="button" aria-pressed="false">Repeat this line</button>
     </div>
-    <p class="quiet credit">Organ and choir sounds: FluidR3 GM by Frank Wen, from <a href="https://github.com/gleitz/midi-js-soundfonts" target="_blank" rel="noopener">midi-js-soundfonts</a>, <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noopener">CC BY 3.0</a>. Tuning and loudness adjusted.</p>
+    <p class="quiet credit">Organ and choir sounds: FluidR3 GM by Frank Wen, from <a href="https://github.com/gleitz/midi-js-soundfonts" target="_blank" rel="noopener">midi-js-soundfonts</a>, <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noopener">CC BY 3.0</a>. Tuning and loudness adjusted. MP3 files: <a href="https://github.com/shijinyu/lamejs" target="_blank" rel="noopener">lamejs</a>, <a href="https://www.gnu.org/licenses/lgpl-3.0.html" target="_blank" rel="noopener">LGPL 3.0</a>.</p>
     <p id="lyricsNote" class="quiet" hidden>This score came without a photo, so the staff is drawn simply and has no words.</p>
 
     <section id="card" class="card" aria-label="Your note">
@@ -235,9 +235,9 @@
 
 <dialog id="export" aria-labelledby="exportHead">
   <div class="dialoghead"><h2 id="exportHead">Export</h2><button id="closeExport" type="button">Close</button></div>
-  <p>WAV tracks play on any phone. They use the tempo set now: <span id="exportTempo" class="num"></span>.</p>
-  <label class="check"><input id="wavCount" type="checkbox" checked> Start WAV tracks with a one-bar count-in</label>
-  <label class="check"><input id="wavOrgan" type="checkbox" checked> Add the organ, at the volume set now</label>
+  <p>MP3 tracks play on any phone. They use the tempo set now: <span id="exportTempo" class="num"></span>.</p>
+  <label class="check"><input id="mp3Count" type="checkbox" checked> Start MP3 tracks with a one-bar count-in</label>
+  <label class="check"><input id="mp3Organ" type="checkbox" checked> Add the organ, at the volume set now</label>
   <div id="exportRows"></div>
   <p id="exportMsg" class="msg" role="status"></p>
 </dialog>

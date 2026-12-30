@@ -136,7 +136,8 @@ async function go() {
   if (kind === 'job' && id) return watchJob(id, mine);
   if (kind === 'score' && id) {
     try {
-      const s = await getJson(`/scores/${encodeURIComponent(id)}`);
+      // Opened by its link: the new hymn numbers are not here yet. The hymn opens without them too.
+      const [s] = await Promise.all([getJson(`/scores/${encodeURIComponent(id)}`), home.now || home.load().catch(() => {})]);
       if (mine === route) openScore(s);
     } catch (e) {
       if (mine !== route) return;
@@ -236,7 +237,7 @@ function openScore(s) {
   voice = 'S';
   saver.reset();
   $('title').value = score.title || '';
-  $('hymnNo').textContent = score.number ? numberOf({ number: score.number, now: home.now?.get(score.number) }) : '';
+  $('hymnNo').textContent = hymnNumber();
   $('checkBox').hidden = !score.fromBook || readOnly;
   $('checked').checked = !!score.checked;
   document.title = `${score.title || 'Untitled'} - Choir Reader`;
@@ -651,12 +652,14 @@ function download(blob, name) {
   el('a', { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-const fileName = (part, ext) => `${(score.title || 'Hymn').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim() || 'Hymn'} - ${part}.${ext}`;
+const hymnNumber = () => score.number ? numberOf({ number: score.number, now: home.now?.get(score.number) }) : '';
+/** Voice first, then the hymn number: "Soprano 204 alone.mp3". A hymn without a number uses its title. */
+const fileName = (part, ext, how = '') => `${[part, hymnNumber() || score.title || 'Hymn', how].filter(Boolean).join(' ').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim()}.${ext}`;
 
 // On a phone only the director's sign-in brings the export code along.
 const exporter = async () => {
-  const code = shelf ? await shelf.exportCode() : await import('./export.js');
-  return code.default({ logic: L, sound: sounds, player: playing });
+  const [code, { Mp3Encoder }] = await Promise.all([shelf ? shelf.exportCode() : import('./export.js'), import('./lamejs.js')]);
+  return code.default({ logic: L, sound: sounds, player: playing, Mp3Encoder });
 };
 let exporting = false;
 async function runExport(label, work) {
@@ -667,24 +670,24 @@ async function runExport(label, work) {
   catch (e) { $('exportMsg').textContent = `${label} failed. ${e.message}`; }
   finally { exporting = false; }
 }
-const wav = (label, gains) => runExport(label, async () =>
-  download(await (await exporter())(score, { tempo: player.tempo, gains, countIn: $('wavCount').checked,
-    sound: player.sound, skipIntro: player.skipIntro, verses: player.verses }), fileName(label, 'wav')));
+const mp3 = (name, how, gains) => runExport(how ? `${name} ${how}` : name, async () =>
+  download(await (await exporter())(score, { tempo: player.tempo, gains, countIn: $('mp3Count').checked,
+    sound: player.sound, skipIntro: player.skipIntro, verses: player.verses }), fileName(name, 'mp3', how)));
 const serverFile = (kind, v, label) => runExport(label, async () => {
   if (!await saver.flush()) throw new Error('Your last changes are not saved yet, so the file would be old.');
   const res = await api(`/scores/${encodeURIComponent(score.id)}/export/${kind}/${v}`);
   download(await res.blob(), fileName(v === 'all' ? 'Full choir' : partName(v), kind === 'midi' ? 'mid' : 'musicxml'));
 });
 
-const withOrgan = gains => ({ ...gains, O: $('wavOrgan').checked ? player.mix.O.volume : 0 });
+const withOrgan = gains => ({ ...gains, O: $('mp3Organ').checked ? player.mix.O.volume : 0 });
 // A voice that splits gets one row for each half.
 const exportRow = v => {
   const name = v === 'all' ? 'Full choir' : partName(v), others = quiet => ({
     ...Object.fromEntries(VOICES.map(o => [o, o === v[0] ? 1 : quiet])), ...(v[1] ? { [`${v[0]}${3 - v[1]}`]: quiet } : {}) });
   const button = (text, act, off) => el('button', { type: 'button', textContent: text, onclick: act, disabled: !!off, title: off ? 'Not in the demo' : '' });
-  const tracks = v === 'O' ? [button('WAV', () => wav(name, { O: 1 }))] : v === 'all' ? [button('WAV', () => wav(name, withOrgan({ S: 1, A: 1, T: 1, B: 1 })))] : [
-    button('WAV alone', () => wav(`${name} alone`, others(0))),
-    button('WAV, others quiet', () => wav(`${name} loud`, withOrgan(others(0.2)))),
+  const tracks = v === 'O' ? [button('MP3', () => mp3(name, '', { O: 1 }))] : v === 'all' ? [button('MP3', () => mp3(name, '', withOrgan({ S: 1, A: 1, T: 1, B: 1 })))] : [
+    button('MP3 alone', () => mp3(name, 'alone', others(0))),
+    button('MP3, others quiet', () => mp3(name, 'loud', withOrgan(others(0.2)))),
   ];
   return el('div', { className: 'exrow' },
     el('span', { className: `badge ${v === 'all' ? v : v[0]}`, textContent: v === 'all' ? '4' : v }), el('span', { textContent: name }),

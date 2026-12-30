@@ -37,6 +37,13 @@ export class Home {
     $('addDay').onclick = () => this.addDay();
   }
 
+  async load() {
+    [this.hymns, this.lineups] = await Promise.all([this.getJson('/scores'), this.getJson('/lineups')]);
+    this.byNumber = new Map(this.hymns.filter(h => h.number).map(h => [h.number, h]));
+    this.now = new Map();
+    for (const m of Object.values(this.lineups)) for (const h of [m.offering, m.recessional, ...m.services.flatMap(s => s.hymns)]) if (h?.now) this.now.set(h.number, h.now);
+  }
+
   async show(tab) {
     const tabs = ['services', 'hymns', ...(this.phone ? [] : ['lineup', 'members', 'add'])];
     this.tab = tabs.includes(tab) ? tab : 'services';
@@ -48,13 +55,8 @@ export class Home {
     const note = $('homeNote');
     note.hidden = false;
     if (!this.hymns.length) note.textContent = 'Loading…';
-    try {
-      [this.hymns, this.lineups] = await Promise.all([this.getJson('/scores'), this.getJson('/lineups')]);
-    } catch (e) { note.textContent = `Could not load the hymns. ${e.message}`; return; }
+    try { await this.load(); } catch (e) { note.textContent = `Could not load the hymns. ${e.message}`; return; }
     note.hidden = true;
-    this.byNumber = new Map(this.hymns.filter(h => h.number).map(h => [h.number, h]));
-    this.now = new Map();
-    for (const m of Object.values(this.lineups)) for (const h of [m.offering, m.recessional, ...m.services.flatMap(s => s.hymns)]) if (h?.now) this.now.set(h.number, h.now);
     if (this.tab === 'services') this.drawServices();
     if (this.tab === 'hymns') this.drawHymns();
     if (this.tab === 'members') this.members.show();
